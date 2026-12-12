@@ -5,6 +5,7 @@ import 'package:dart_cast/dart_cast.dart' as dart_cast;
 import 'package:flutter_chrome_cast/flutter_chrome_cast.dart';
 
 import '../models/media_item.dart';
+import 'android_cast_handoff.dart';
 
 /// Google Cast integration for Android, iOS, and desktop platforms.
 ///
@@ -25,6 +26,12 @@ class ChromecastService {
       Platform.isLinux;
 
   bool _initialized = false;
+  int _androidLoadId = 0;
+  final int _senderStartedAt = DateTime.now().microsecondsSinceEpoch;
+  late final _android = AndroidCastHandoff(
+    GoogleCastSessionManager.instance,
+    GoogleCastRemoteMediaClient.instance,
+  );
   dart_cast.CastService? _desktopService;
   dart_cast.CastSession? _desktopSession;
   final Set<dart_cast.CastSession> _desktopSessions = {};
@@ -67,19 +74,28 @@ class ChromecastService {
 
   bool get isConnected => _isDesktop
       ? _desktopSession != null
-      : connectionState == GoogleCastConnectState.connected;
+      : Platform.isAndroid
+          ? _android.ownsPlayback
+          : connectionState == GoogleCastConnectState.connected;
 
-  Stream<Duration>? get positionStream => _desktopSession?.positionStream;
-  Stream<Duration>? get durationStream => _desktopSession?.durationStream;
-  Stream<bool>? get playingStream => _desktopSession?.stateStream.map(
-        (state) =>
-            state == dart_cast.SessionState.playing ||
-            state == dart_cast.SessionState.buffering,
-      );
-  Duration get remotePosition => _desktopSession?.position ?? Duration.zero;
-  bool get remotePlaying =>
-      _desktopSession?.state == dart_cast.SessionState.playing ||
-      _desktopSession?.state == dart_cast.SessionState.buffering;
+  Stream<Duration>? get positionStream =>
+      Platform.isAndroid ? _android.positions : _desktopSession?.positionStream;
+  Stream<Duration>? get durationStream =>
+      Platform.isAndroid ? _android.durations : _desktopSession?.durationStream;
+  Stream<bool>? get playingStream => Platform.isAndroid
+      ? _android.playingChanges
+      : _desktopSession?.stateStream.map(
+          (state) =>
+              state == dart_cast.SessionState.playing ||
+              state == dart_cast.SessionState.buffering,
+        );
+  Duration get remotePosition => Platform.isAndroid
+      ? _android.position
+      : _desktopSession?.position ?? Duration.zero;
+  bool get remotePlaying => Platform.isAndroid
+      ? _android.playing
+      : _desktopSession?.state == dart_cast.SessionState.playing ||
+          _desktopSession?.state == dart_cast.SessionState.buffering;
 
   Future<void> connect(ChromecastReceiver receiver) async {
     if (_isDesktop) {
@@ -98,6 +114,7 @@ class ChromecastService {
       return;
     }
     await initialize();
+    if (Platform.isAndroid) return _android.connect(receiver.nativeDevice!);
     await GoogleCastSessionManager.instance.startSessionWithDevice(
       receiver.nativeDevice!,
     );
@@ -152,12 +169,16 @@ class ChromecastService {
     if (streamUrl == null) {
       throw StateError('A remote stream URL is required on mobile Cast.');
     }
-    if (!isConnected) {
+    if (connectionState != GoogleCastConnectState.connected) {
       throw StateError('Connect to a Chromecast receiver first.');
     }
 
     final media = GoogleCastMediaInformation(
-      contentId: item.id,
+      // The URL identifies the audio; a fresh content ID identifies this LOAD
+      // even if the same song is sent twice or two receivers reuse a session ID.
+      contentId: Platform.isAndroid
+          ? '${item.id}:$_senderStartedAt:${++_androidLoadId}'
+          : item.id,
       streamType: CastMediaStreamType.buffered,
       contentUrl: Uri.parse(streamUrl),
       contentType: _contentType(item),
@@ -178,6 +199,9 @@ class ChromecastService {
               ],
       ),
     );
+    if (Platform.isAndroid) {
+      return _android.load(media, startPosition, autoPlay);
+    }
     await GoogleCastRemoteMediaClient.instance.loadMedia(
       media,
       autoPlay: autoPlay,
@@ -219,6 +243,7 @@ class ChromecastService {
       // There may be no active media session; ending the Cast session is still
       // the correct cleanup operation.
     }
+    if (Platform.isAndroid) return _android.disconnect();
     await GoogleCastSessionManager.instance.endSessionAndStopCasting();
   }
 

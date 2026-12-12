@@ -28,6 +28,7 @@ import 'package:coppelia/models/download_task.dart';
 import 'package:coppelia/models/saved_server.dart';
 import 'package:coppelia/models/track_status_icon_state.dart';
 import 'package:coppelia/services/cache_store.dart';
+import 'package:coppelia/services/chromecast_service.dart';
 import 'package:coppelia/services/jellyfin_client.dart';
 import 'package:coppelia/services/log_service.dart';
 import 'package:coppelia/services/playback_controller.dart';
@@ -41,6 +42,8 @@ class _MockCacheStore extends Mock implements CacheStore {}
 class _MockJellyfinClient extends Mock implements JellyfinClient {}
 
 class _MockPlaybackController extends Mock implements PlaybackController {}
+
+class _MockChromecast extends Mock implements ChromecastService {}
 
 class _MockServerStore extends Mock implements ServerStore {}
 
@@ -156,6 +159,7 @@ void main() {
       (_) async => null,
     );
     registerFallbackValue(_track('fallback'));
+    registerFallbackValue(Duration.zero);
     registerFallbackValue(
       const AuthSession(
         accessToken: 'fallback-token',
@@ -189,6 +193,7 @@ void main() {
     required _MockPlaybackController playback,
     required _MockServerStore serverStore,
     required _MockSettingsStore settingsStore,
+    ChromecastService? chromecast,
   }) {
     final storedPins = <String>{};
     when(() => cacheStore.updateOfflineSelection(any(),
@@ -352,6 +357,7 @@ void main() {
         .thenAnswer((_) async {});
 
     return AppState(
+      chromecast: chromecast,
       cacheStore: cacheStore,
       client: client,
       playback: playback,
@@ -1618,21 +1624,24 @@ void main() {
     });
   });
   Future<
-      ({
-        AppState state,
-        _MockCacheStore cache,
-        _MockJellyfinClient client,
-        _MockServerStore servers,
-        JellyfinClient runtime,
-        VoidCallback dispose,
-        _MockPlaybackController playback
-      })> buildServerRaceState({http.Client? httpClient}) async {
+          ({
+            AppState state,
+            _MockCacheStore cache,
+            _MockJellyfinClient client,
+            _MockServerStore servers,
+            JellyfinClient runtime,
+            VoidCallback dispose,
+            _MockPlaybackController playback
+          })>
+      buildServerRaceState(
+          {http.Client? httpClient, ChromecastService? chromecast}) async {
     final cache = _MockCacheStore();
     final client = _MockJellyfinClient();
     final playback = _MockPlaybackController();
     final servers = _MockServerStore();
     final settings = _MockSettingsStore();
     final state = buildState(
+        chromecast: chromecast,
         cacheStore: cache,
         client: client,
         playback: playback,
@@ -1819,6 +1828,148 @@ void main() {
       everyElement('remote.example.com'),
     );
   });
+  test('disposing during a Cast disconnect does not restart the player',
+      () async {
+    final cast = _MockChromecast();
+    when(() => cast.isConnected).thenReturn(false);
+    final h = await buildServerRaceState(chromecast: cast);
+    final ending = Completer<void>();
+    when(() => cast.disconnect()).thenAnswer((_) => ending.future);
+    when(() => cast.remotePosition).thenReturn(const Duration(seconds: 27));
+    when(() => cast.remotePlaying).thenReturn(true);
+    final handoff = h.state.disconnectCasting();
+    h.dispose();
+    ending.complete();
+    await handoff;
+    verifyNever(() => h.playback.seek(any()));
+    verifyNever(h.playback.play);
+  });
+
+  for (final pause in [false, true]) {
+    test(
+        pause
+            ? 'a local pause cancels a pending autoplay LOAD'
+            : 'a second picker attempt cannot take over an in-flight LOAD',
+        () async {
+      final cast = _MockChromecast();
+      when(() => cast.isConnected).thenReturn(false);
+      final h = await buildServerRaceState(chromecast: cast);
+      final queue = [_track('first'), _track('current')];
+      when(() => h.cache.loadPlaybackResumeState()).thenAnswer((_) async =>
+          PlaybackResumeState(
+              track: queue[1],
+              queue: queue,
+              currentIndex: 1,
+              position: const Duration(seconds: 2)));
+      await h.state.switchServer('server-2', addressId: 'address-2');
+      const receiver = ChromecastReceiver(id: 'one', name: 'speaker');
+      const other = ChromecastReceiver(id: 'two', name: 'other speaker');
+      when(() => h.cache.getCachedAudio(any())).thenAnswer((_) async => null);
+      when(() => cast.connect(receiver)).thenAnswer((_) async {});
+      final started = Completer<void>();
+      final finish = Completer<void>();
+      when(() => cast.cast(any(),
+          streamUrl: any(named: 'streamUrl'),
+          httpHeaders: any(named: 'httpHeaders'),
+          startPosition: any(named: 'startPosition'),
+          autoPlay: any(named: 'autoPlay'))).thenAnswer((_) {
+        started.complete();
+        return finish.future;
+      });
+      when(() => cast.disconnect()).thenAnswer((_) async {});
+      when(() => h.playback.isPlaying).thenReturn(true);
+      final attempt = h.state.connectAndCast(receiver);
+      await started.future;
+      await h.state.connectAndCast(other);
+      verifyNever(() => cast.connect(other));
+      if (pause) {
+        when(() => h.playback.pause()).thenAnswer((_) async {
+          when(() => h.playback.isPlaying).thenReturn(false);
+        });
+        await h.state.togglePlayback();
+        finish.complete();
+        await expectLater(attempt, throwsStateError);
+        verify(cast.disconnect).called(1);
+        verifyNever(h.playback.play);
+        return;
+      }
+      // A server switch changes the local playback selection before LOAD returns.
+      when(() => h.cache.savePlaybackResumeState(any()))
+          .thenAnswer((_) async {});
+      when(() => h.client.reportPlaybackStopped(
+          track: any(named: 'track'),
+          position: any(named: 'position'),
+          isPaused: any(named: 'isPaused'),
+          completed: any(named: 'completed'),
+          playSessionId: any(named: 'playSessionId'),
+          duration: any(named: 'duration'))).thenAnswer((_) async {});
+      when(() => h.servers.activate('server-1', addressId: 'address-1'))
+          .thenAnswer((_) async => StoredServerSession(
+              server: _savedServer,
+              session: AuthSession(
+                  serverUrl: _savedServer.activeAddress.url,
+                  userId: _savedServer.userId,
+                  userName: _savedServer.userName,
+                  accessToken: 'local-test')));
+      when(() => h.cache.loadPlaybackResumeState())
+          .thenAnswer((_) async => null);
+      await h.state.switchServer('server-1', addressId: 'address-1');
+      clearInteractions(h.playback);
+      finish.complete();
+      await expectLater(attempt, throwsStateError);
+      verifyNever(h.playback.pause);
+      verify(cast.disconnect).called(1);
+    });
+  }
+
+  for (final playing in [true, false]) {
+    test('Cast disconnect restores the track and position (playing=$playing)',
+        () async {
+      final cast = _MockChromecast();
+      when(() => cast.isConnected).thenReturn(false);
+      final h = await buildServerRaceState(chromecast: cast);
+      final queue = [_track('first'), _track('current')];
+      when(() => h.cache.loadPlaybackResumeState()).thenAnswer((_) async =>
+          PlaybackResumeState(
+              track: queue[1],
+              queue: queue,
+              currentIndex: 1,
+              position: const Duration(seconds: 2)));
+      await h.state.switchServer('server-2', addressId: 'address-2');
+      const position = Duration(seconds: 27);
+      when(() => cast.isConnected).thenReturn(true);
+      when(() => cast.remotePosition).thenReturn(position);
+      when(() => cast.remotePlaying).thenReturn(playing);
+      when(() => cast.disconnect()).thenAnswer((_) async {
+        when(() => cast.isConnected).thenReturn(false);
+        when(() => cast.remotePosition).thenReturn(Duration.zero);
+        when(() => cast.remotePlaying).thenReturn(false);
+      });
+      when(() => h.playback.setQueue(any(),
+          startIndex: 1,
+          startPosition: position,
+          cacheStore: h.cache,
+          headers: any(named: 'headers'))).thenAnswer((_) async {});
+      final songEnded = Completer<void>();
+      when(() => h.playback.play()).thenAnswer((_) => songEnded.future);
+      try {
+        await h.state.disconnectCasting().timeout(const Duration(seconds: 2));
+        expect(h.state.position, position);
+        verify(() => h.playback.setQueue(any(),
+            startIndex: 1,
+            startPosition: position,
+            cacheStore: h.cache,
+            headers: any(named: 'headers'))).called(1);
+        if (playing) {
+          verify(() => h.playback.play()).called(1);
+        } else {
+          verifyNever(() => h.playback.play());
+        }
+      } finally {
+        songEnded.complete();
+      }
+    });
+  }
   test('editing a paused queue saves its next song and current index',
       () async {
     final h = await buildServerRaceState();

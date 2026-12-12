@@ -118,6 +118,7 @@ class AppState extends ChangeNotifier {
   final ServerStore _serverStore;
   final SettingsStore _settingsStore;
   ChromecastService? _chromecast;
+  bool _connectingToReceiver = false;
 
   /// Chromecast integration, available on Android and iOS.
   ChromecastService? get chromecast => _chromecast;
@@ -128,12 +129,13 @@ class AppState extends ChangeNotifier {
   /// Disconnects the receiver and returns playback ownership to the app.
   Future<void> disconnectCasting() async {
     final service = _chromecast;
-    if (service == null) return;
+    if (service == null || _playbackDisposed) return;
     final position = service.remotePosition;
     final wasPlaying = service.remotePlaying;
     final currentIndex =
         _queue.indexWhere((item) => item.id == _nowPlaying?.id);
     await service.disconnect();
+    if (_playbackDisposed) return;
     _castPositionSubscription?.cancel();
     _castDurationSubscription?.cancel();
     _castPlayingSubscription?.cancel();
@@ -148,36 +150,66 @@ class AppState extends ChangeNotifier {
         cacheStore: _cacheStore,
         headers: _playbackHeaders(),
       );
-      if (wasPlaying) await _playback.play();
     } else {
       await _playback.seek(position);
-      if (wasPlaying) await _playback.play();
     }
+    if (_playbackDisposed) return;
     _updatePlaybackProgress(position: position);
     _castPlaying = false;
+    // just_audio's play future completes on pause/end, not on playback start.
+    if (wasPlaying) {
+      unawaited(_performPlaybackAction(_playback.play, 'resume after casting'));
+    }
     notifyListeners();
   }
 
-  /// Sends the current track to a connected Cast receiver.
-  Future<void> castNowPlaying() async {
+  /// Keeps receiver selection and the initial LOAD a single handoff.
+  Future<void> connectAndCast(ChromecastReceiver receiver) async {
     final service = _chromecast;
+    if (service == null || _playbackDisposed || _connectingToReceiver) return;
+    if (_nowPlaying == null || _session == null) {
+      throw StateError('Start a track before casting audio.');
+    }
+    _connectingToReceiver = true;
+    try {
+      await service.connect(receiver);
+      if (_playbackDisposed) return;
+      await _castNowPlaying(service);
+    } finally {
+      _connectingToReceiver = false;
+    }
+  }
+
+  Future<void> _castNowPlaying(ChromecastService service) async {
     final track = _nowPlaying;
     final session = _session;
-    if (service == null || track == null || session == null) return;
-    final wasPlaying = _isPlaying;
+    final wasPlaying = _playback.isPlaying;
     try {
+      if (track == null || session == null) {
+        throw StateError('Playback changed.');
+      }
       await _castTrackToReceiver(
         track,
         position: _position,
         autoPlay: wasPlaying,
+        initialHandoff: true,
       );
+      if (_playbackDisposed) return;
+      if (!identical(_nowPlaying, track) ||
+          !identical(_session, session) ||
+          _playback.isPlaying != wasPlaying) {
+        throw StateError('Playback changed during Cast handoff.');
+      }
+      _acceptCastPlayback(wasPlaying);
       await _playback.pause();
+      if (_playbackDisposed) return;
       // From this point on the receiver, not the local player, owns these
       // values. The local pause event must not make the cast controls stale.
       _isPreparingPlayback = false;
       _isPlaying = _castPlaying;
       notifyListeners();
     } catch (_) {
+      if (_playbackDisposed) return;
       _castPlaying = false;
       _isPreparingPlayback = false;
       // A failed LOAD leaves the Cast connection alive but without a usable
@@ -188,6 +220,7 @@ class AppState extends ChangeNotifier {
       } catch (_) {
         // The original LOAD error is more useful to the caller.
       }
+      if (_playbackDisposed) return;
       _isPlayingNotifier.value = _isPlaying;
       notifyListeners();
       rethrow;
@@ -198,6 +231,7 @@ class AppState extends ChangeNotifier {
     MediaItem track, {
     Duration position = Duration.zero,
     bool autoPlay = true,
+    bool initialHandoff = false,
   }) async {
     final service = _chromecast;
     final session = _session;
@@ -228,6 +262,10 @@ class AppState extends ChangeNotifier {
       startPosition: position,
       autoPlay: autoPlay,
     );
+    if (!_playbackDisposed && !initialHandoff) _acceptCastPlayback(autoPlay);
+  }
+
+  void _acceptCastPlayback(bool autoPlay) {
     _castPlaying = autoPlay;
     _isPlaying = autoPlay;
     _isPlayingNotifier.value = autoPlay;

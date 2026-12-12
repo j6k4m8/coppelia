@@ -150,19 +150,14 @@ Future<void> _showChromecastPicker(BuildContext context) async {
                                 title: Text(device.name),
                                 subtitle: Text(device.model ?? 'Chromecast'),
                                 onTap: () async {
+                                  if (state.nowPlaying == null) {
+                                    showAppSnack(context,
+                                        'Start a track before casting audio.');
+                                    return;
+                                  }
                                   Navigator.of(context).pop();
                                   try {
-                                    await service.connect(device);
-                                    if (state.nowPlaying == null) {
-                                      if (context.mounted) {
-                                        showAppSnack(
-                                          context,
-                                          'Start a track before casting audio.',
-                                        );
-                                      }
-                                      return;
-                                    }
-                                    await state.castNowPlaying();
+                                    await state.connectAndCast(device);
                                   } catch (error, stackTrace) {
                                     unawaited(
                                       LogService.instance.then(
@@ -188,11 +183,11 @@ Future<void> _showChromecastPicker(BuildContext context) async {
                 ),
               ],
             );
-        },
-      ),
-    );
-  },
-);
+          },
+        ),
+      );
+    },
+  );
 }
 
 Future<void> _toggleChromecast(BuildContext context) async {
