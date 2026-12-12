@@ -278,7 +278,7 @@ void main() {
     when(() => cacheStore.loadRecentTracks())
         .thenAnswer((_) async => const <MediaItem>[]);
     when(() => cacheStore.loadPlayHistory())
-        .thenAnswer((_) async => const <MediaItem>[]);
+        .thenAnswer((_) async => <MediaItem>[]);
     when(() => cacheStore.loadLibraryStats()).thenAnswer((_) async => null);
     when(() => cacheStore.loadPlaybackResumeState())
         .thenAnswer((_) async => null);
@@ -1828,6 +1828,77 @@ void main() {
       everyElement('remote.example.com'),
     );
   });
+  for (final (scenario, rejected, connecting) in [
+    ('receiver accepts', false, false),
+    ('receiver rejects', true, false),
+    ('receiver connects during local queue preparation', false, true),
+  ]) {
+    test('browsing to a track never starts local audio when casting: $scenario',
+        () async {
+      final cast = _MockChromecast();
+      when(() => cast.isConnected).thenReturn(false);
+      final h = await buildServerRaceState(chromecast: cast);
+      final old = _track('on-speaker');
+      when(() => h.cache.loadPlaybackResumeState()).thenAnswer((_) async =>
+          PlaybackResumeState(
+              track: old,
+              queue: [old],
+              currentIndex: 0,
+              position: Duration.zero));
+      await h.state.switchServer('server-2', addressId: 'address-2');
+      clearInteractions(h.playback);
+      when(() => h.playback.processingState).thenReturn(ProcessingState.ready);
+      when(() => h.cache.savePlaybackResumeState(any()))
+          .thenAnswer((_) async {});
+      when(() => h.cache.savePlayHistory(any())).thenAnswer((_) async {});
+      when(() => h.cache.getCachedAudio(any())).thenAnswer((_) async => null);
+      when(() => h.client.reportPlaybackStart(
+          track: any(named: 'track'),
+          position: any(named: 'position'),
+          isPaused: any(named: 'isPaused'),
+          playSessionId: any(named: 'playSessionId'),
+          duration: any(named: 'duration'))).thenAnswer((_) async {});
+      when(() => cast.isConnected).thenReturn(!connecting);
+      var localAudible = connecting;
+      when(h.playback.pause).thenAnswer((_) async => localAudible = false);
+      Future<void> localSetQueue() => h.playback.setQueue(any(),
+          startIndex: any(named: 'startIndex'),
+          cacheStore: any(named: 'cacheStore'),
+          headers: any(named: 'headers'));
+      when(localSetQueue).thenAnswer((_) async {
+        when(() => cast.isConnected).thenReturn(true);
+      });
+      when(cast.pause).thenAnswer((_) async {});
+      final loaded = <String>[];
+      when(() => cast.cast(any(),
+          streamUrl: any(named: 'streamUrl'),
+          httpHeaders: any(named: 'httpHeaders'),
+          startPosition: Duration.zero,
+          autoPlay: true)).thenAnswer((call) async {
+        loaded.add((call.positionalArguments.single as MediaItem).id);
+        expect(localAudible, isFalse);
+        if (rejected) throw StateError('receiver rejected LOAD');
+      });
+      final tracks = [_track('first'), _track('tapped')];
+      await h.state.playFromList(tracks, tracks.last);
+      expect(loaded, ['tapped']);
+      expect(h.state.nowPlaying?.id, rejected ? old.id : 'tapped');
+      expect(h.state.queue.map((t) => t.id),
+          rejected ? [old.id] : ['first', 'tapped']);
+      if (!rejected) {
+        await h.state.togglePlayback();
+        verify(cast.pause).called(1);
+      }
+      if (connecting) {
+        verify(localSetQueue).called(1);
+        verify(h.playback.pause).called(1);
+      } else {
+        verifyNever(localSetQueue);
+      }
+      verifyNever(h.playback.play);
+    });
+  }
+
   test('disposing during a Cast disconnect does not restart the player',
       () async {
     final cast = _MockChromecast();

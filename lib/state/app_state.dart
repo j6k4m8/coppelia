@@ -183,19 +183,20 @@ class AppState extends ChangeNotifier {
   Future<void> _castNowPlaying(ChromecastService service) async {
     final track = _nowPlaying;
     final session = _session;
+    final requestId = _playRequestId;
     final wasPlaying = _playback.isPlaying;
     try {
-      if (track == null || session == null) {
+      if (track == null || session == null || _isApplyingQueueUpdate) {
         throw StateError('Playback changed.');
       }
       await _castTrackToReceiver(
         track,
         position: _position,
         autoPlay: wasPlaying,
-        initialHandoff: true,
       );
       if (_playbackDisposed) return;
-      if (!identical(_nowPlaying, track) ||
+      if (_isPlayRequestStale(requestId) ||
+          !identical(_nowPlaying, track) ||
           !identical(_session, session) ||
           _playback.isPlaying != wasPlaying) {
         throw StateError('Playback changed during Cast handoff.');
@@ -231,7 +232,7 @@ class AppState extends ChangeNotifier {
     MediaItem track, {
     Duration position = Duration.zero,
     bool autoPlay = true,
-    bool initialHandoff = false,
+    int? requestId,
   }) async {
     final service = _chromecast;
     final session = _session;
@@ -239,6 +240,11 @@ class AppState extends ChangeNotifier {
     final localFile = (!Platform.isAndroid && !Platform.isIOS)
         ? await _cacheStore.getCachedAudio(track)
         : null;
+    if (_playbackDisposed ||
+        !identical(session, _session) ||
+        (requestId != null && (_isPlayRequestStale(requestId) || !isCasting))) {
+      return;
+    }
     final uri = Uri.parse(track.streamUrl).replace(
       queryParameters: {
         ...Uri.parse(track.streamUrl).queryParameters,
@@ -262,7 +268,25 @@ class AppState extends ChangeNotifier {
       startPosition: position,
       autoPlay: autoPlay,
     );
-    if (!_playbackDisposed && !initialHandoff) _acceptCastPlayback(autoPlay);
+  }
+
+  Future<void> _playCastQueueEntry(
+      List<MediaItem> queue, int index, int requestId) async {
+    final track = queue[index];
+    final loaded = await _performPlaybackAction(
+      () => _castTrackToReceiver(track, requestId: requestId),
+      'load track on Chromecast',
+    );
+    if (!loaded ||
+        _playbackDisposed ||
+        _isPlayRequestStale(requestId) ||
+        !isCasting) {
+      return;
+    }
+    _queue = queue;
+    _acceptCastPlayback(true);
+    _rememberCurrentIndexEvent(index, track);
+    _setNowPlaying(track, forceRestart: true);
   }
 
   void _acceptCastPlayback(bool autoPlay) {
@@ -1259,12 +1283,8 @@ class AppState extends ChangeNotifier {
   Future<void> nextTrack() async {
     if (isCasting) {
       final index = _queue.indexWhere((item) => item.id == _nowPlaying?.id);
-      final next =
-          index >= 0 && index + 1 < _queue.length ? _queue[index + 1] : null;
-      if (next != null) {
-        await _castTrackToReceiver(next);
-        _setNowPlaying(next);
-        notifyListeners();
+      if (index >= 0 && index + 1 < _queue.length) {
+        await playQueueIndex(index + 1);
       }
       return;
     }
@@ -1284,11 +1304,8 @@ class AppState extends ChangeNotifier {
         return;
       }
       final index = _queue.indexWhere((item) => item.id == _nowPlaying?.id);
-      final previous = index > 0 ? _queue[index - 1] : null;
-      if (previous != null) {
-        await _castTrackToReceiver(previous);
-        _setNowPlaying(previous);
-        notifyListeners();
+      if (index > 0) {
+        await playQueueIndex(index - 1);
       }
       return;
     }
@@ -1309,10 +1326,7 @@ class AppState extends ChangeNotifier {
       return;
     }
     if (isCasting) {
-      await _castTrackToReceiver(_queue[index]);
-      _setNowPlaying(_queue[index]);
-      notifyListeners();
-      return;
+      return _playCastQueueEntry(_queue, index, ++_playRequestId);
     }
     final didSeek = await _performPlaybackAction(
       () => _playback.seekToIndex(index),
@@ -2107,11 +2121,10 @@ class AppState extends ChangeNotifier {
     if (index < 0) return;
     final normalized = _normalizeTracksForPlayback(tracks);
     final playbackTrack = normalized[index];
-    await _refreshNowPlayingCacheStatus(playbackTrack);
+    if (!isCasting) await _refreshNowPlayingCacheStatus(playbackTrack);
     if (isStale()) return;
+    if (isCasting) return _playCastQueueEntry(normalized, index, requestId);
 
-    final previousQueue = _queue;
-    _queue = normalized;
     _isApplyingQueueUpdate = true;
     _lastHandledCurrentIndex = null;
     _lastHandledCurrentTrackId = null;
@@ -2126,12 +2139,18 @@ class AppState extends ChangeNotifier {
     );
     if (isStale()) return;
     _isApplyingQueueUpdate = false;
+    if (isCasting) {
+      // Replacing a playing local queue can start its new track without play().
+      await _playback.pause();
+      if (isStale() || !isCasting) return;
+      return _playCastQueueEntry(normalized, index, requestId);
+    }
     if (!didSetQueue) {
-      _queue = previousQueue;
       _isPreparingPlayback = false;
       _notify();
       return;
     }
+    _queue = normalized;
     _setNowPlaying(playbackTrack, forceRestart: true);
     _rememberCurrentIndexEvent(index, playbackTrack);
     await _performPlaybackAction(() => _playback.play(), 'play');
@@ -2227,7 +2246,7 @@ class AppState extends ChangeNotifier {
     final processingState = _playback.processingState;
     final playerIsReady = processingState == ProcessingState.ready ||
         processingState == ProcessingState.completed;
-    final nextPreparing = !isCached && !playerIsReady;
+    final nextPreparing = !isCasting && !isCached && !playerIsReady;
     final shouldNotify = _isNowPlayingCached != isCached ||
         _isPreparingPlayback != nextPreparing;
     _isNowPlayingCached = isCached;
