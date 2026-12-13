@@ -1905,6 +1905,24 @@ void main() {
     h.dispose();
   });
 
+  test('Back restores search without reloading the Albums screen', () async {
+    final h = await buildServerRaceState();
+    final album = _album('needle');
+    final hits = SearchResults(albums: [album]);
+    when(() => h.client.searchLibrary('needle')).thenAnswer((_) async => hits);
+    when(() => h.cache.loadAlbumTracks(album.id)).thenAnswer((_) async => []);
+    when(() => h.client.fetchAlbumTracks(album.id)).thenAnswer((_) async => []);
+    h.state.selectLibraryView(LibraryView.albums);
+    await h.state.searchLibrary('needle');
+    await h.state.selectAlbum(album);
+    clearInteractions(h.cache);
+    h.state.goBack();
+    expect(h.state.searchResults, same(hits));
+    verifyNever(() => h.cache.loadAlbums());
+    h.state.goBack();
+    expect(h.state.selectedView, LibraryView.albums);
+  });
+
   test('old track browse must not populate the new profile', () async {
     final h = await buildServerRaceState();
     final response = Completer<List<MediaItem>>();

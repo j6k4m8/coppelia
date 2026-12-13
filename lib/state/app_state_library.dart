@@ -474,13 +474,13 @@ extension AppStateLibraryExtension on AppState {
       return;
     }
     final previous = _viewHistory.removeLast();
-    if (previous.playlist == null &&
+    if (previous.searchQuery == null &&
+        previous.playlist == null &&
         previous.smartList == null &&
         previous.album == null &&
         previous.artist == null &&
         previous.genre == null) {
       selectLibraryView(previous.view, recordHistory: false);
-      if (_restoreSearchFromHistory(previous)) _notify();
       return;
     }
     _selectedView = previous.view;
