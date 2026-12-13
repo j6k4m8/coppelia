@@ -2298,6 +2298,35 @@ void main() {
     verifyNever(() => h.cache.saveLibraryTracks(any()));
   });
 
+  test('tapping a missing track offline does not play a different song',
+      () async {
+    final h = await buildServerRaceState();
+    final local = _track('local');
+    final missing = _track('missing');
+    when(() => h.playback.processingState).thenReturn(ProcessingState.idle);
+    when(() => h.cache.loadPinnedAudio())
+        .thenAnswer((_) async => {local.streamUrl});
+    when(() => h.cache.loadCachedAudioEntries()).thenAnswer((_) async => [
+          CachedAudioEntry(
+            cacheKey: local.streamUrl,
+            title: local.title,
+            album: local.album,
+            artists: local.artists,
+            cachedAt: DateTime(2026),
+            bytes: 1,
+            mediaItem: local,
+          ),
+        ]);
+    await h.state.refreshMediaCacheBytes();
+    await h.state.setOfflineMode(true);
+    expect(h.state.isTrackAvailableOffline(local), isTrue);
+    await h.state.playFromList([local, missing], missing);
+    verifyNever(() => h.playback.setQueue(any(),
+        startIndex: any(named: 'startIndex'),
+        cacheStore: any(named: 'cacheStore'),
+        headers: any(named: 'headers')));
+  });
+
   test('entering offline mode cannot replace a newer playback selection',
       () async {
     final cache = _MockCacheStore();

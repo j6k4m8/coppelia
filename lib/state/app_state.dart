@@ -2124,13 +2124,13 @@ class AppState extends ChangeNotifier {
     List<MediaItem> tracks,
     MediaItem track,
   ) async {
+    final index = tracks.indexWhere((item) => item.id == track.id);
+    if (index < 0) return;
     final generation = _captureServerGeneration();
     final requestId = ++_playRequestId;
     bool isStale() =>
         !_isCurrentServerGeneration(generation) ||
         _isPlayRequestStale(requestId);
-    final index = tracks.indexWhere((item) => item.id == track.id);
-    if (index < 0) return;
     final normalized = _normalizeTracksForPlayback(tracks);
     final playbackTrack = normalized[index];
     if (!isCasting) await _refreshNowPlayingCacheStatus(playbackTrack);

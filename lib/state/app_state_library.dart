@@ -1802,19 +1802,8 @@ extension AppStateLibraryExtension on AppState {
 
   /// Plays tracks from a provided list.
   Future<void> playFromList(List<MediaItem> tracks, MediaItem track) async {
-    if (_offlineMode) {
-      final filtered = _filterPinnedTracks(tracks);
-      if (filtered.isEmpty) {
-        return;
-      }
-      final match = filtered.firstWhere(
-        (item) => item.id == track.id,
-        orElse: () => filtered.first,
-      );
-      await _playFromList(filtered, match);
-      return;
-    }
-    await _playFromList(tracks, track);
+    await _playFromList(
+        _offlineMode ? _filterPinnedTracks(tracks) : tracks, track);
   }
 
   /// Plays featured tracks from the home shelf.
