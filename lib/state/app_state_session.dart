@@ -531,7 +531,7 @@ extension AppStateSessionExtension on AppState {
     if (_session == null) {
       return;
     }
-    final serverGeneration = _captureServerGeneration();
+    final serverGeneration = _captureServerGeneration(forLibrary: true);
     if (_offlineMode) {
       await _applyOfflineModeData();
       return;

@@ -1640,6 +1640,7 @@ void main() {
     final playback = _MockPlaybackController();
     final servers = _MockServerStore();
     final settings = _MockSettingsStore();
+    when(() => settings.saveOfflineMode(any())).thenAnswer((_) async {});
     final state = buildState(
         chromecast: chromecast,
         cacheStore: cache,
@@ -2259,6 +2260,71 @@ void main() {
     await loading;
     expect(h.state.libraryTracks, isEmpty);
     verifyNever(() => h.cache.saveLibraryTracks(any()));
+  });
+
+  test('late library results stay out of offline mode', () async {
+    final h = await buildServerRaceState();
+    final playlists = Completer<List<Playlist>>();
+    final albums = Completer<List<Album>>();
+    final tracks = Completer<List<MediaItem>>();
+    final fetchingAlbums = Completer<void>();
+    when(() => h.client.fetchPlaylists()).thenAnswer((_) => playlists.future);
+    when(() => h.client.fetchAlbums()).thenAnswer((_) {
+      fetchingAlbums.complete();
+      return albums.future;
+    });
+    when(() => h.client.fetchLibraryTracks(
+        startIndex: 0,
+        limit: any(named: 'limit'))).thenAnswer((_) => tracks.future);
+    clearInteractions(h.cache);
+    final pending = Future.wait([
+      h.state.refreshLibrary(),
+      h.state.loadAlbums(),
+      h.state.loadLibraryTracks(reset: true),
+    ]);
+    await fetchingAlbums.future;
+    await h.state.setOfflineMode(true);
+    playlists.complete(const [
+      Playlist(id: 'remote', name: 'Remote', trackCount: 1, imageUrl: null),
+    ]);
+    albums.complete([_album('remote')]);
+    tracks.complete([_track('remote')]);
+    await pending;
+    expect(h.state.playlists, isEmpty);
+    expect(h.state.albums, isEmpty);
+    expect(h.state.libraryTracks, isEmpty);
+    verifyNever(() => h.cache.savePlaylists(any()));
+    verifyNever(() => h.cache.saveAlbums(any()));
+    verifyNever(() => h.cache.saveLibraryTracks(any()));
+  });
+
+  test('tapping a missing track offline does not play a different song',
+      () async {
+    final h = await buildServerRaceState();
+    final local = _track('local');
+    final missing = _track('missing');
+    when(() => h.playback.processingState).thenReturn(ProcessingState.idle);
+    when(() => h.cache.loadPinnedAudio())
+        .thenAnswer((_) async => {local.streamUrl});
+    when(() => h.cache.loadCachedAudioEntries()).thenAnswer((_) async => [
+          CachedAudioEntry(
+            cacheKey: local.streamUrl,
+            title: local.title,
+            album: local.album,
+            artists: local.artists,
+            cachedAt: DateTime(2026),
+            bytes: 1,
+            mediaItem: local,
+          ),
+        ]);
+    await h.state.refreshMediaCacheBytes();
+    await h.state.setOfflineMode(true);
+    expect(h.state.isTrackAvailableOffline(local), isTrue);
+    await h.state.playFromList([local, missing], missing);
+    verifyNever(() => h.playback.setQueue(any(),
+        startIndex: any(named: 'startIndex'),
+        cacheStore: any(named: 'cacheStore'),
+        headers: any(named: 'headers')));
   });
 
   test('entering offline mode cannot replace a newer playback selection',
