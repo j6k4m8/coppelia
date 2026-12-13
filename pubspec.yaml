@@ -36,6 +36,9 @@ dependencies:
     mime: ^2.1.0
     crypto: ^3.0.7
     dynamic_color: ^1.9.0
+    flutter_chrome_cast: ^2.0.0
+    dart_cast:
+        path: packages/dart_cast
 
 dev_dependencies:
     flutter_lints: ^3.0.0

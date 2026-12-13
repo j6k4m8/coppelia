@@ -80,6 +80,12 @@ flutter {
     source = "../.."
 }
 
+dependencies {
+    // Use the same Cast SDK as flutter_chrome_cast for foreground volume keys.
+    implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
+    testImplementation("junit:junit:4.13.2")
+}
+
 android.applicationVariants.configureEach {
     val variant = this
     variant.outputs.forEach { output ->

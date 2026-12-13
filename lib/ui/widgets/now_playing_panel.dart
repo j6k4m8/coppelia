@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +9,8 @@ import 'package:just_audio/just_audio.dart';
 import '../../core/color_tokens.dart';
 import '../../core/formatters.dart';
 import '../../models/media_item.dart';
+import '../../services/chromecast_service.dart';
+import '../../services/log_service.dart';
 import '../../state/app_state.dart';
 import '../../state/layout_density.dart';
 import '../../state/library_view.dart';
@@ -36,6 +39,9 @@ class NowPlayingPanel extends StatelessWidget {
         : _BottomBar(layout: layout);
   }
 }
+
+double _actionIconSize(double scale, {bool compact = false}) =>
+    compact ? (18 * scale).clamp(16.0, 20.0) : (20 * scale).clamp(18.0, 22.0);
 
 ({MediaItem? previous, MediaItem? next}) _adjacentTracks(
   List<MediaItem> queue,
@@ -93,6 +99,123 @@ Future<void> _showNowPlayingTrackMenu(
   );
 }
 
+Future<void> _showChromecastPicker(BuildContext context) async {
+  final state = context.read<AppState>();
+  final service = state.chromecast;
+  if (service == null) return;
+  final spinnerDelay = Future<void>.delayed(
+    const Duration(seconds: 1),
+  );
+  await showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (context) {
+      return SafeArea(
+        child: StreamBuilder<List<ChromecastReceiver>>(
+          stream: service.devicesStream,
+          builder: (context, snapshot) {
+            final devices = snapshot.data ?? const <ChromecastReceiver>[];
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const ListTile(title: Text('Cast audio to')),
+                FutureBuilder<void>(
+                  future: spinnerDelay,
+                  builder: (context, delaySnapshot) {
+                    final showSpinner =
+                        delaySnapshot.connectionState == ConnectionState.done;
+                    if (devices.isEmpty) {
+                      return SizedBox(
+                        height: showSpinner ? 112 : 96,
+                        child: showSpinner
+                            ? const Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  SizedBox(
+                                    width: 24,
+                                    height: 24,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                  SizedBox(height: 12),
+                                  Text('Looking for Chromecast receivers…'),
+                                ],
+                              )
+                            : null,
+                      );
+                    }
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: devices
+                          .map((device) => ListTile(
+                                leading: const Icon(Icons.cast),
+                                title: Text(device.name),
+                                subtitle: Text(device.model ?? 'Chromecast'),
+                                onTap: () async {
+                                  if (state.nowPlaying == null) {
+                                    showAppSnack(context,
+                                        'Start a track before casting audio.');
+                                    return;
+                                  }
+                                  Navigator.of(context).pop();
+                                  try {
+                                    await state.connectAndCast(device);
+                                  } catch (error, stackTrace) {
+                                    unawaited(
+                                      LogService.instance.then(
+                                        (log) => log.error(
+                                          'Chromecast cast failed',
+                                          error,
+                                          stackTrace,
+                                        ),
+                                      ),
+                                    );
+                                    if (context.mounted) {
+                                      showAppSnack(
+                                        context,
+                                        _chromecastErrorMessage(error),
+                                      );
+                                    }
+                                  }
+                                },
+                              ))
+                          .toList(),
+                    );
+                  },
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    },
+  );
+}
+
+Future<void> _toggleChromecast(BuildContext context) async {
+  final state = context.read<AppState>();
+  if (state.isCasting) {
+    await state.disconnectCasting();
+  } else {
+    await _showChromecastPicker(context);
+  }
+}
+
+String _chromecastErrorMessage(Object error) {
+  final message = error.toString().toLowerCase();
+  if (message.contains('loadmedia timed out') ||
+      message.contains('load_failed') ||
+      message.contains('load_cancelled')) {
+    return 'Chromecast playback failed. Check that the receiver can access the Mac and media server.';
+  }
+  if (message.contains('not connected') ||
+      message.contains('connect timed out')) {
+    return 'Could not connect to the Chromecast receiver.';
+  }
+  return 'Unable to cast audio. Check the Chromecast and network connection.';
+}
+
 class _SidePanel extends StatefulWidget {
   const _SidePanel({required this.layout});
 
@@ -111,6 +234,7 @@ class _SidePanelState extends State<_SidePanel> {
     final state = context.watch<AppState>();
     final densityScale = state.layoutDensity.scaleDouble;
     double space(double value) => value * densityScale;
+    final actionIconSize = _actionIconSize(densityScale, compact: true);
     final isTouch = !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS ||
@@ -187,6 +311,7 @@ class _SidePanelState extends State<_SidePanel> {
                   track: track,
                   isFavorite: isFavorite,
                   isUpdating: isUpdating,
+                  iconSize: actionIconSize,
                 )
               else
                 const SizedBox(width: 24),
@@ -198,7 +323,24 @@ class _SidePanelState extends State<_SidePanel> {
                 onPrevious: state.previousTrack,
                 compact: true,
               ),
+              if (state.chromecast != null)
+                IconButton(
+                  iconSize: actionIconSize,
+                  icon: Icon(
+                    state.isCasting ? Icons.cast_connected : Icons.cast,
+                  ),
+                  tooltip:
+                      state.isCasting ? 'Disconnect Chromecast' : 'Cast audio',
+                  onPressed: () => _toggleChromecast(context),
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 36,
+                    height: 36,
+                  ),
+                ),
               IconButton(
+                iconSize: actionIconSize,
                 tooltip: _showQueue ? 'Hide queue' : 'Show queue',
                 icon: const Icon(Icons.queue_music),
                 onPressed: () {
@@ -258,6 +400,7 @@ class _BottomBar extends StatelessWidget {
     final densityScale = state.layoutDensity.scaleDouble;
     double space(double value) => value * densityScale;
     final bottomSafePadding = MediaQuery.of(context).viewPadding.bottom;
+    final actionIconSize = _actionIconSize(densityScale);
     final isTouch = !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS ||
@@ -338,6 +481,7 @@ class _BottomBar extends StatelessWidget {
                           track: track,
                           isFavorite: isFavorite,
                           isUpdating: isUpdating,
+                          iconSize: actionIconSize,
                         ),
                       if (track != null)
                         _RepeatButton(
@@ -345,10 +489,22 @@ class _BottomBar extends StatelessWidget {
                           onTap: state.toggleRepeatMode,
                         ),
                       IconButton(
+                        iconSize: actionIconSize,
                         icon: const Icon(Icons.queue_music),
                         onPressed: () =>
                             state.selectLibraryView(LibraryView.queue),
                       ),
+                      if (state.chromecast != null)
+                        IconButton(
+                          iconSize: actionIconSize,
+                          icon: Icon(
+                            state.isCasting ? Icons.cast_connected : Icons.cast,
+                          ),
+                          tooltip: state.isCasting
+                              ? 'Disconnect Chromecast'
+                              : 'Cast audio',
+                          onPressed: () => _toggleChromecast(context),
+                        ),
                       _Controls(
                         isPlaying: state.isPlaying,
                         isPreparingPlayback: state.isPreparingPlayback,
@@ -422,6 +578,7 @@ class _BottomBar extends StatelessWidget {
                         track: track,
                         isFavorite: isFavorite,
                         isUpdating: isUpdating,
+                        iconSize: actionIconSize,
                       ),
                     if (track != null)
                       _RepeatButton(
@@ -429,10 +586,22 @@ class _BottomBar extends StatelessWidget {
                         onTap: state.toggleRepeatMode,
                       ),
                     IconButton(
+                      iconSize: actionIconSize,
                       icon: const Icon(Icons.queue_music),
                       onPressed: () =>
                           state.selectLibraryView(LibraryView.queue),
                     ),
+                    if (state.chromecast != null)
+                      IconButton(
+                        iconSize: actionIconSize,
+                        icon: Icon(
+                          state.isCasting ? Icons.cast_connected : Icons.cast,
+                        ),
+                        tooltip: state.isCasting
+                            ? 'Disconnect Chromecast'
+                            : 'Cast audio',
+                        onPressed: () => _toggleChromecast(context),
+                      ),
                     _Controls(
                       isPlaying: state.isPlaying,
                       isPreparingPlayback: state.isPreparingPlayback,
@@ -738,11 +907,13 @@ class _FavoriteButton extends StatelessWidget {
     required this.track,
     required this.isFavorite,
     required this.isUpdating,
+    required this.iconSize,
   });
 
   final MediaItem track;
   final bool isFavorite;
   final bool isUpdating;
+  final double iconSize;
 
   @override
   Widget build(BuildContext context) {
@@ -775,7 +946,7 @@ class _FavoriteButton extends StatelessWidget {
           child: Center(
             child: Icon(
               isFavorite ? Icons.favorite : Icons.favorite_border,
-              size: clamped(16, min: 12, max: 20),
+              size: iconSize,
               color: isFavorite
                   ? theme.colorScheme.primary
                   : ColorTokens.textSecondary(context),
@@ -1150,8 +1321,8 @@ class _Controls extends StatelessWidget {
     final densityScale = context.watch<AppState>().layoutDensity.scaleDouble;
     double clamped(double value, {double min = 0, double max = 999}) =>
         (value * densityScale).clamp(min, max);
-    final iconSize =
-        compact ? clamped(20, min: 16, max: 24) : clamped(24, min: 18, max: 28);
+    // Material's skip glyphs fill less of their box than the other actions.
+    final iconSize = _actionIconSize(densityScale, compact: compact) * 1.4;
     final iconButtonSize =
         compact ? clamped(36, min: 32, max: 40) : clamped(48, min: 40, max: 56);
     final playButtonSize =
@@ -1245,8 +1416,6 @@ class _RepeatButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final densityScale = context.watch<AppState>().layoutDensity.scaleDouble;
-    double clamped(double value, {double min = 0, double max = 999}) =>
-        (value * densityScale).clamp(min, max);
     final isActive = mode != LoopMode.off;
     final icon = mode == LoopMode.one ? Icons.repeat_one : Icons.repeat;
     final color = isActive
@@ -1254,7 +1423,7 @@ class _RepeatButton extends StatelessWidget {
         : ColorTokens.textSecondary(context, 0.6);
     return IconButton(
       icon: Icon(icon, color: color),
-      iconSize: clamped(20, min: 16, max: 24),
+      iconSize: _actionIconSize(densityScale),
       onPressed: onTap,
       tooltip: mode == LoopMode.one
           ? 'Repeat one'
@@ -1304,6 +1473,7 @@ class _NowPlayingExpandedView extends StatelessWidget {
             defaultTargetPlatform == TargetPlatform.iOS ||
             defaultTargetPlatform == TargetPlatform.fuchsia);
     final padding = EdgeInsets.all(space(24).clamp(16.0, 32.0));
+    final actionIconSize = _actionIconSize(densityScale);
     final theme = Theme.of(context);
     final isFavorite = track == null ? false : state.isFavoriteTrack(track.id);
     final isUpdating =
@@ -1411,6 +1581,7 @@ class _NowPlayingExpandedView extends StatelessWidget {
                       track: track,
                       isFavorite: isFavorite,
                       isUpdating: isUpdating,
+                      iconSize: actionIconSize,
                     ),
                   if (track != null)
                     _RepeatButton(
@@ -1429,7 +1600,19 @@ class _NowPlayingExpandedView extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (state.chromecast != null)
+                    IconButton(
+                      iconSize: actionIconSize,
+                      icon: Icon(
+                        state.isCasting ? Icons.cast_connected : Icons.cast,
+                      ),
+                      tooltip: state.isCasting
+                          ? 'Disconnect Chromecast'
+                          : 'Cast audio',
+                      onPressed: () => _toggleChromecast(context),
+                    ),
                   IconButton(
+                    iconSize: actionIconSize,
                     icon: const Icon(Icons.queue_music),
                     onPressed: () {
                       Navigator.of(context).maybePop();
