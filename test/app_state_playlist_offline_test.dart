@@ -1640,6 +1640,7 @@ void main() {
     final playback = _MockPlaybackController();
     final servers = _MockServerStore();
     final settings = _MockSettingsStore();
+    when(() => settings.saveOfflineMode(any())).thenAnswer((_) async {});
     final state = buildState(
         chromecast: chromecast,
         cacheStore: cache,
@@ -2258,6 +2259,42 @@ void main() {
     response.complete([_track('old')]);
     await loading;
     expect(h.state.libraryTracks, isEmpty);
+    verifyNever(() => h.cache.saveLibraryTracks(any()));
+  });
+
+  test('late library results stay out of offline mode', () async {
+    final h = await buildServerRaceState();
+    final playlists = Completer<List<Playlist>>();
+    final albums = Completer<List<Album>>();
+    final tracks = Completer<List<MediaItem>>();
+    final fetchingAlbums = Completer<void>();
+    when(() => h.client.fetchPlaylists()).thenAnswer((_) => playlists.future);
+    when(() => h.client.fetchAlbums()).thenAnswer((_) {
+      fetchingAlbums.complete();
+      return albums.future;
+    });
+    when(() => h.client.fetchLibraryTracks(
+        startIndex: 0,
+        limit: any(named: 'limit'))).thenAnswer((_) => tracks.future);
+    clearInteractions(h.cache);
+    final pending = Future.wait([
+      h.state.refreshLibrary(),
+      h.state.loadAlbums(),
+      h.state.loadLibraryTracks(reset: true),
+    ]);
+    await fetchingAlbums.future;
+    await h.state.setOfflineMode(true);
+    playlists.complete(const [
+      Playlist(id: 'remote', name: 'Remote', trackCount: 1, imageUrl: null),
+    ]);
+    albums.complete([_album('remote')]);
+    tracks.complete([_track('remote')]);
+    await pending;
+    expect(h.state.playlists, isEmpty);
+    expect(h.state.albums, isEmpty);
+    expect(h.state.libraryTracks, isEmpty);
+    verifyNever(() => h.cache.savePlaylists(any()));
+    verifyNever(() => h.cache.saveAlbums(any()));
     verifyNever(() => h.cache.saveLibraryTracks(any()));
   });
 

@@ -6,7 +6,7 @@ extension AppStateLibraryExtension on AppState {
     Playlist playlist, {
     bool offlineOnly = false,
   }) async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     final isSamePlaylist = _selectedPlaylist?.id == playlist.id;
     if (!isSamePlaylist) _recordDetailEntry();
     _selectedPlaylist = playlist;
@@ -789,7 +789,7 @@ extension AppStateLibraryExtension on AppState {
 
   /// Loads albums, using cached results when possible.
   Future<void> loadAlbums() async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     final cached = await _cacheStore.loadAlbums();
     if (!_isCurrentServerGeneration(generation)) return;
     if (cached.isNotEmpty) {
@@ -808,7 +808,7 @@ extension AppStateLibraryExtension on AppState {
 
   /// Loads artists, using cached results when possible.
   Future<void> loadArtists() async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     final cached = await _cacheStore.loadArtists();
     if (!_isCurrentServerGeneration(generation)) return;
     if (cached.isNotEmpty) {
@@ -827,7 +827,7 @@ extension AppStateLibraryExtension on AppState {
 
   /// Loads genres, using cached results when possible.
   Future<void> loadGenres() async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     final cached = await _cacheStore.loadGenres();
     if (!_isCurrentServerGeneration(generation)) return;
     if (cached.isNotEmpty) {
@@ -842,7 +842,7 @@ extension AppStateLibraryExtension on AppState {
 
   /// Loads paginated tracks for the library browse view.
   Future<void> loadLibraryTracks({bool reset = false}) async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     if (_session == null) {
       return;
     }
@@ -966,7 +966,7 @@ extension AppStateLibraryExtension on AppState {
 
   /// Loads the Jump in shelf picks.
   Future<void> loadJumpIn({bool force = false}) async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     if (_offlineMode) {
       if (_isLoadingJumpIn) {
         return;
@@ -1024,7 +1024,7 @@ extension AppStateLibraryExtension on AppState {
 
   /// Loads favorite albums.
   Future<void> loadFavoriteAlbums() async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     final cached = await _cacheStore.loadFavoriteAlbums();
     if (!_isCurrentServerGeneration(generation)) return;
     if (cached.isNotEmpty) {
@@ -1045,7 +1045,7 @@ extension AppStateLibraryExtension on AppState {
 
   /// Loads favorite artists.
   Future<void> loadFavoriteArtists() async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     final cached = await _cacheStore.loadFavoriteArtists();
     if (!_isCurrentServerGeneration(generation)) return;
     if (cached.isNotEmpty) {
@@ -1066,7 +1066,7 @@ extension AppStateLibraryExtension on AppState {
 
   /// Loads favorite tracks.
   Future<void> loadFavoriteTracks() async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     final cached = await _cacheStore.loadFavoriteTracks();
     if (!_isCurrentServerGeneration(generation)) return;
     if (cached.isNotEmpty) {
@@ -1127,7 +1127,7 @@ extension AppStateLibraryExtension on AppState {
   }
 
   Future<void> _refreshSmartListSource() async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     if (_offlineMode || _session == null) {
       return;
     }
@@ -1148,7 +1148,7 @@ extension AppStateLibraryExtension on AppState {
   }
 
   Future<void> _loadRemainingLibraryTracks() async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     while (_hasMoreTracks) {
       final beforeOffset = _tracksOffset;
       final beforeHasMore = _hasMoreTracks;
@@ -1161,7 +1161,8 @@ extension AppStateLibraryExtension on AppState {
   }
 
   Future<bool> _loadCachedLibraryTrackSnapshot() async {
-    final generation = _captureServerGeneration();
+    if (_offlineMode) return false;
+    final generation = _captureServerGeneration(forLibrary: true);
     final cached = await _cacheStore.loadLibraryTracks();
     if (!_isCurrentServerGeneration(generation)) return false;
     if (cached.isEmpty) {
@@ -1539,7 +1540,7 @@ extension AppStateLibraryExtension on AppState {
 
   /// Selects an album and loads its tracks.
   Future<void> selectAlbum(Album album, {bool offlineOnly = false}) async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     final isSameAlbum = _selectedAlbum?.id == album.id;
     if (!isSameAlbum) _recordDetailEntry();
     _selectedPlaylist = null;
@@ -1643,7 +1644,7 @@ extension AppStateLibraryExtension on AppState {
 
   /// Selects an artist and loads their tracks.
   Future<void> selectArtist(Artist artist, {bool offlineOnly = false}) async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     final isSameArtist = _selectedArtist?.id == artist.id;
     if (!isSameArtist) _recordDetailEntry();
     _selectedPlaylist = null;
@@ -1713,7 +1714,7 @@ extension AppStateLibraryExtension on AppState {
 
   /// Selects a genre and loads its tracks.
   Future<void> selectGenre(Genre genre) async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     final isSameGenre = _selectedGenre?.id == genre.id;
     if (!isSameGenre) _recordDetailEntry();
     _selectedPlaylist = null;
@@ -1922,7 +1923,8 @@ extension AppStateLibraryExtension on AppState {
     bool Function(List<T> values)? shouldApply,
     Future<void> Function()? afterLoad,
   }) async {
-    final generation = serverGeneration ?? _captureServerGeneration();
+    final generation =
+        serverGeneration ?? _captureServerGeneration(forLibrary: true);
     if (_session == null ||
         _offlineMode ||
         !_isCurrentServerGeneration(generation)) {

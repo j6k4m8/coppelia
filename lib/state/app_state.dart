@@ -70,7 +70,11 @@ List<MediaItem> _tracksForAlbumId(
 }
 
 /// Identifies work by both transition and session, including address changes.
-typedef _ServerGeneration = ({int revision, AuthSession? session});
+typedef _ServerGeneration = ({
+  int revision,
+  AuthSession? session,
+  int? libraryRevision,
+});
 
 typedef _BrowseHistoryEntry = ({
   LibraryView view,
@@ -331,6 +335,7 @@ class AppState extends ChangeNotifier {
   List<SavedServer> _savedServers = [];
   SavedServer? _activeServer;
   int _serverGeneration = 0;
+  int _libraryRevision = 0;
   bool _isBootstrapping = true;
   bool _isLoadingLibrary = false;
   String? _authError;
@@ -443,11 +448,18 @@ class AppState extends ChangeNotifier {
     return _captureServerGeneration();
   }
 
-  _ServerGeneration _captureServerGeneration() =>
-      (revision: _serverGeneration, session: _session);
+  _ServerGeneration _captureServerGeneration({bool forLibrary = false}) => (
+        revision: _serverGeneration,
+        session: _session,
+        libraryRevision: forLibrary ? _libraryRevision : null,
+      );
 
   bool _isCurrentServerGeneration(_ServerGeneration generation) =>
-      !_disposed && generation == _captureServerGeneration();
+      !_disposed &&
+      generation.revision == _serverGeneration &&
+      generation.session == _session &&
+      (generation.libraryRevision == null ||
+          generation.libraryRevision == _libraryRevision);
 
   void _updatePlaybackProgress({
     Duration? position,

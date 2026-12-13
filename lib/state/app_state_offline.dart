@@ -229,6 +229,11 @@ extension AppStateOfflineExtension on AppState {
     if (_offlineMode == enabled) {
       return;
     }
+    // Invalidate pending library reads without cancelling unrelated server work.
+    _libraryRevision++;
+    _isLoadingJumpIn = false;
+    _isLoadingTracks = false;
+    _tracksLoadCompleter = null;
     _offlineMode = enabled;
     _cacheStore.localPlaybackOnly = enabled;
     if (enabled) await _restrictPlaybackToOffline();
@@ -242,8 +247,6 @@ extension AppStateOfflineExtension on AppState {
     _libraryTracks = [];
     _tracksOffset = 0;
     _hasMoreTracks = true;
-    _isLoadingTracks = false;
-    _tracksLoadCompleter = null;
     _libraryTracksFromOfflineSnapshot = false;
     _notify();
     if (_session != null) {
@@ -1307,7 +1310,7 @@ extension AppStateOfflineExtension on AppState {
   }
 
   Future<void> _loadCachedLibrary() async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     Future<void> load<T>(Future<T> result, void Function(T) apply) async {
       final value = await result;
       if (_isCurrentServerGeneration(generation)) apply(value);
@@ -1343,7 +1346,8 @@ extension AppStateOfflineExtension on AppState {
   }
 
   Future<void> _applyOfflineModeData() async {
-    final generation = _captureServerGeneration();
+    if (!_offlineMode) return;
+    final generation = _captureServerGeneration(forLibrary: true);
     _isLoadingLibrary = true;
     clearSearch(notify: false);
     _notify();
@@ -1407,7 +1411,7 @@ extension AppStateOfflineExtension on AppState {
   }
 
   Future<void> _refreshSelectedDetailsForOfflineMode() async {
-    final generation = _captureServerGeneration();
+    final generation = _captureServerGeneration(forLibrary: true);
     final playlist = _selectedPlaylist;
     final album = _selectedAlbum;
     final artist = _selectedArtist;
