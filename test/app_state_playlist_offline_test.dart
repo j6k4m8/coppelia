@@ -1211,12 +1211,14 @@ void main() {
         buildSearchState() {
       final cacheStore = _MockCacheStore();
       final client = _MockJellyfinClient();
+      final settings = _MockSettingsStore();
+      when(() => settings.saveOfflineMode(any())).thenAnswer((_) async {});
       final state = buildState(
         cacheStore: cacheStore,
         client: client,
         playback: _MockPlaybackController(),
         serverStore: _MockServerStore(),
-        settingsStore: _MockSettingsStore(),
+        settingsStore: settings,
       );
       addTearDown(state.dispose);
       when(() => cacheStore.loadPlaylistTracks(any()))
@@ -1243,6 +1245,40 @@ void main() {
           .thenAnswer((_) async => searchResults);
       return (state: state, cacheStore: cacheStore, client: client);
     }
+
+    test('Back during an offline switch restores only downloaded results',
+        () async {
+      final (:state, :cacheStore, :client) = buildSearchState();
+      final album = _album('local');
+      final track = _track('local', albumId: album.id);
+      when(() => client.searchLibrary('test')).thenAnswer((_) async =>
+          SearchResults(
+              tracks: [_track('remote'), track],
+              albums: [album, _album('remote')]));
+      when(() => cacheStore.loadPinnedAudio())
+          .thenAnswer((_) async => {track.streamUrl});
+      when(() => cacheStore.loadCachedAudioEntries()).thenAnswer((_) async => [
+            CachedAudioEntry(
+                cacheKey: track.streamUrl,
+                title: track.title,
+                album: track.album,
+                artists: track.artists,
+                cachedAt: DateTime(2026),
+                bytes: 1,
+                mediaItem: track),
+          ]);
+      await state.refreshMediaCacheBytes();
+      await state.searchLibrary('test');
+      await state.selectAlbum(album);
+      final switching = state.setOfflineMode(true);
+      state.goBack();
+      expect(state.searchResults, isNull);
+      await switching;
+      expect(state.searchQuery, 'test');
+      expect(state.searchResults!.tracks, [track]);
+      expect(state.searchResults!.albums, [album]);
+      verify(() => client.searchLibrary('test')).called(1);
+    });
 
     void expectSearchRestored(AppState state, String query) {
       expect(state.isSearching, isTrue);

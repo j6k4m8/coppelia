@@ -476,6 +476,7 @@ extension AppStateSessionExtension on AppState {
     _featuredTracks = [];
     _recentlyAddedAlbums = [];
     _playlists = [];
+    _offlinePlaylistTracks.clear();
     _albums = [];
     _artists = [];
     _genres = [];

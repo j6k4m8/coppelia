@@ -135,6 +135,7 @@ class AppState extends ChangeNotifier {
   bool _isSearching = false;
   bool _isSearchLoading = false;
   SearchResults? _searchResults;
+  Completer<void>? _offlineLibraryReady;
   int _searchFocusRequest = 0;
   bool _searchRestoredFromHistory = false;
   int _searchRequestId = 0;
@@ -150,6 +151,7 @@ class AppState extends ChangeNotifier {
   }
 
   List<Playlist> _playlists = [];
+  Map<String, Set<String>> _offlinePlaylistTracks = {};
   List<MediaItem> _playlistTracks = [];
   List<MediaItem> _featuredTracks = [];
   List<Album> _recentlyAddedAlbums = [];
