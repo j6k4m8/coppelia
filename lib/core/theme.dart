@@ -102,6 +102,17 @@ class CoppeliaTheme {
     );
   }
 
+  static CoppeliaPalette _systemPalette(ColorScheme colors) {
+    return CoppeliaPalette(
+      backgroundGradient: [
+        colors.surface,
+        colors.surfaceContainerLow,
+        colors.surfaceContainer,
+      ],
+      heroGradient: [colors.surfaceContainerHigh, colors.surfaceContainerLow],
+    );
+  }
+
   /// Dark, glassy theme tuned for macOS surfaces.
   static ThemeData darkTheme({
     String? fontFamily = 'SF Pro Display',
@@ -109,25 +120,30 @@ class CoppeliaTheme {
     double cornerRadiusScale = 1.0,
     Color? accentColor,
     NowPlayingPalette? nowPlayingPalette,
+    ColorScheme? systemColors,
   }) {
-    final colorScheme = ColorScheme.fromSeed(
-      seedColor: accentColor ?? defaultAccent,
-      brightness: Brightness.dark,
-      surface: const Color(0xFF15171C),
-    );
-    final palette = nowPlayingPalette == null
-        ? _defaultPalette(Brightness.dark)
-        : _paletteFromSeed(Brightness.dark, nowPlayingPalette);
+    final colorScheme = systemColors ??
+        ColorScheme.fromSeed(
+          seedColor: accentColor ?? defaultAccent,
+          brightness: Brightness.dark,
+          surface: const Color(0xFF15171C),
+        );
+    final palette = systemColors != null
+        ? _systemPalette(systemColors)
+        : nowPlayingPalette == null
+            ? _defaultPalette(Brightness.dark)
+            : _paletteFromSeed(Brightness.dark, nowPlayingPalette);
     final textTheme = _scaledTextTheme(fontScale);
 
     return ThemeData(
       brightness: Brightness.dark,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: const Color(0xFF0D0F14),
+      scaffoldBackgroundColor: systemColors?.surface ?? const Color(0xFF0D0F14),
       fontFamily: fontFamily,
       useMaterial3: true,
       cardTheme: CardThemeData(
-        color: const Color(0xFF161920).withValues(alpha: 0.7),
+        color: (systemColors?.surfaceContainer ?? const Color(0xFF161920))
+            .withValues(alpha: 0.7),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20 * cornerRadiusScale),
         ),
@@ -173,25 +189,30 @@ class CoppeliaTheme {
     double cornerRadiusScale = 1.0,
     Color? accentColor,
     NowPlayingPalette? nowPlayingPalette,
+    ColorScheme? systemColors,
   }) {
-    final colorScheme = ColorScheme.fromSeed(
-      seedColor: accentColor ?? defaultAccent,
-      brightness: Brightness.light,
-      surface: const Color(0xFFF5F6FA),
-    );
-    final palette = nowPlayingPalette == null
-        ? _defaultPalette(Brightness.light)
-        : _paletteFromSeed(Brightness.light, nowPlayingPalette);
+    final colorScheme = systemColors ??
+        ColorScheme.fromSeed(
+          seedColor: accentColor ?? defaultAccent,
+          brightness: Brightness.light,
+          surface: const Color(0xFFF5F6FA),
+        );
+    final palette = systemColors != null
+        ? _systemPalette(systemColors)
+        : nowPlayingPalette == null
+            ? _defaultPalette(Brightness.light)
+            : _paletteFromSeed(Brightness.light, nowPlayingPalette);
     final textTheme = _scaledTextTheme(fontScale);
 
     return ThemeData(
       brightness: Brightness.light,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: const Color(0xFFF5F6FA),
+      scaffoldBackgroundColor: systemColors?.surface ?? const Color(0xFFF5F6FA),
       fontFamily: fontFamily,
       useMaterial3: true,
       cardTheme: CardThemeData(
-        color: Colors.white.withValues(alpha: 0.9),
+        color: (systemColors?.surfaceContainer ?? Colors.white)
+            .withValues(alpha: 0.9),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20 * cornerRadiusScale),
         ),

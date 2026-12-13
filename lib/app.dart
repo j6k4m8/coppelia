@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -17,6 +18,7 @@ import 'services/settings_store.dart';
 import 'services/chromecast_service.dart';
 import 'state/app_state.dart';
 import 'state/library_view.dart';
+import 'state/theme_palette_source.dart';
 import 'ui/screens/home_screen.dart';
 import 'ui/screens/login_screen.dart';
 import 'ui/widgets/playback_shortcuts.dart';
@@ -87,6 +89,8 @@ class _AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<_AppShell> with WidgetsBindingObserver {
+  final _dynamicColors = GlobalKey<DynamicColorBuilderState>();
+
   @override
   void initState() {
     super.initState();
@@ -97,6 +101,13 @@ class _AppShellState extends State<_AppShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _dynamicColors.currentState?.initPlatformState();
+    }
   }
 
   @override
@@ -125,32 +136,37 @@ class _AppShellState extends State<_AppShell> with WidgetsBindingObserver {
         context.select((AppState s) => s.useNowPlayingPalette);
     final nowPlayingPalette =
         context.select((AppState s) => s.nowPlayingPalette);
-    final app = MaterialApp(
-      debugShowCheckedModeBanner: false,
-      themeAnimationDuration: const Duration(milliseconds: 600),
-      themeAnimationCurve: Curves.easeOutCubic,
-      theme: CoppeliaTheme.lightTheme(
-        fontFamily: fontFamily,
-        fontScale: fontScale,
-        cornerRadiusScale: cornerRadiusScale,
-        accentColor: accentColor,
-        nowPlayingPalette: useNowPlayingPalette ? nowPlayingPalette : null,
+    final useSystemPalette = context.select(
+        (AppState s) => s.themePaletteSource == ThemePaletteSource.system);
+    return DynamicColorBuilder(
+      key: _dynamicColors,
+      builder: (lightColors, darkColors) => MaterialApp(
+        debugShowCheckedModeBanner: false,
+        themeAnimationDuration: const Duration(milliseconds: 600),
+        themeAnimationCurve: Curves.easeOutCubic,
+        theme: CoppeliaTheme.lightTheme(
+          fontFamily: fontFamily,
+          fontScale: fontScale,
+          cornerRadiusScale: cornerRadiusScale,
+          accentColor: accentColor,
+          nowPlayingPalette: useNowPlayingPalette ? nowPlayingPalette : null,
+          systemColors: useSystemPalette ? lightColors : null,
+        ),
+        darkTheme: CoppeliaTheme.darkTheme(
+          fontFamily: fontFamily,
+          fontScale: fontScale,
+          cornerRadiusScale: cornerRadiusScale,
+          accentColor: accentColor,
+          nowPlayingPalette: useNowPlayingPalette ? nowPlayingPalette : null,
+          systemColors: useSystemPalette ? darkColors : null,
+        ),
+        themeMode: themeMode,
+        home: const _RootRouter(),
+        builder: (context, child) {
+          return PlaybackShortcuts(child: child ?? const SizedBox.shrink());
+        },
       ),
-      darkTheme: CoppeliaTheme.darkTheme(
-        fontFamily: fontFamily,
-        fontScale: fontScale,
-        cornerRadiusScale: cornerRadiusScale,
-        accentColor: accentColor,
-        nowPlayingPalette: useNowPlayingPalette ? nowPlayingPalette : null,
-      ),
-      themeMode: themeMode,
-      home: const _RootRouter(),
-      builder: (context, child) {
-        return PlaybackShortcuts(child: child ?? const SizedBox.shrink());
-      },
     );
-
-    return app;
   }
 }
 

@@ -3,6 +3,9 @@ enum ThemePaletteSource {
   /// Use the default theme colors.
   defaultPalette,
 
+  /// Use the device's wallpaper or accent colors when available.
+  system,
+
   /// Use the now playing artwork palette.
   nowPlaying,
 }
@@ -13,6 +16,8 @@ extension ThemePaletteSourceMeta on ThemePaletteSource {
     switch (this) {
       case ThemePaletteSource.defaultPalette:
         return 'Default';
+      case ThemePaletteSource.system:
+        return 'System';
       case ThemePaletteSource.nowPlaying:
         return 'Now playing';
     }
@@ -23,6 +28,8 @@ extension ThemePaletteSourceMeta on ThemePaletteSource {
     switch (this) {
       case ThemePaletteSource.defaultPalette:
         return 'default';
+      case ThemePaletteSource.system:
+        return 'system';
       case ThemePaletteSource.nowPlaying:
         return 'now_playing';
     }
@@ -31,6 +38,8 @@ extension ThemePaletteSourceMeta on ThemePaletteSource {
   /// Parses a stored key into a palette source.
   static ThemePaletteSource fromStorage(String? raw) {
     switch (raw) {
+      case 'system':
+        return ThemePaletteSource.system;
       case 'now_playing':
         return ThemePaletteSource.nowPlaying;
       case 'default':
