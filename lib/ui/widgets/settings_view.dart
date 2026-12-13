@@ -294,8 +294,8 @@ class _AppearanceSettingsState extends State<_AppearanceSettings> {
         Text('Appearance', style: Theme.of(context).textTheme.titleLarge),
         SizedBox(height: space(12)),
         _SettingRow(
-          title: 'Theme',
-          subtitle: 'Follow system appearance or set manually.',
+          title: 'Light / dark mode',
+          subtitle: 'Follow the system light/dark setting or choose your own.',
           trailing: SegmentedButton<ThemeMode>(
             style: segmentedStyle,
             segments: const [
@@ -320,111 +320,115 @@ class _AppearanceSettingsState extends State<_AppearanceSettings> {
           ),
         ),
         SizedBox(height: space(16)),
-        _SettingRow(
-          title: 'Accent color',
-          subtitle: 'Pick a brand accent or sync to the now playing artwork.',
-          trailing: SegmentedButton<AccentColorSource>(
-            style: segmentedStyle,
-            segments: AccentColorSource.values
-                .map(
-                  (source) => ButtonSegment(
-                    value: source,
-                    label: Text(source.label),
-                  ),
-                )
-                .toList(),
-            selected: {accentSource},
-            onSelectionChanged: (selection) {
-              state.setAccentColorSource(selection.first);
-              setState(() {
-                _accentError = null;
-              });
-            },
-          ),
-        ),
-        SizedBox(height: space(12)),
-        if (accentSource == AccentColorSource.preset)
-          Wrap(
-            spacing: space(12),
-            runSpacing: space(8),
-            children: _accentPresets
-                .map(
-                  (preset) => _AccentSwatch(
-                    label: preset.label,
-                    color: preset.color,
-                    selected:
-                        state.accentColorValue == preset.color.toARGB32() &&
-                            accentSource == AccentColorSource.preset,
-                    onTap: () {
-                      state.setAccentColor(preset.color);
-                    },
-                  ),
-                )
-                .toList(),
-          )
-        else if (accentSource == AccentColorSource.custom)
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: 220,
-                child: TextField(
-                  controller: _accentController,
-                  focusNode: _accentFocusNode,
-                  textCapitalization: TextCapitalization.characters,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(
-                      RegExp(r'[0-9a-fA-F#]'),
+        if (state.themePaletteSource != ThemePaletteSource.system) ...[
+          _SettingRow(
+            title: 'Accent color',
+            subtitle: 'Pick a brand accent or sync to the now playing artwork.',
+            trailing: SegmentedButton<AccentColorSource>(
+              style: segmentedStyle,
+              segments: AccentColorSource.values
+                  .map(
+                    (source) => ButtonSegment(
+                      value: source,
+                      label: Text(source.label),
                     ),
-                    LengthLimitingTextInputFormatter(7),
-                  ],
-                  decoration: InputDecoration(
-                    labelText: 'Hex color',
-                    prefixText: '#',
-                    errorText: _accentError,
-                  ),
-                  onChanged: (value) {
-                    final color = _parseHex(value);
-                    if (color == null) {
-                      if (value.replaceAll('#', '').length < 6) {
+                  )
+                  .toList(),
+              selected: {accentSource},
+              onSelectionChanged: (selection) {
+                state.setAccentColorSource(selection.first);
+                setState(() {
+                  _accentError = null;
+                });
+              },
+            ),
+          ),
+          SizedBox(height: space(12)),
+          if (accentSource == AccentColorSource.preset)
+            Wrap(
+              spacing: space(12),
+              runSpacing: space(8),
+              children: _accentPresets
+                  .map(
+                    (preset) => _AccentSwatch(
+                      label: preset.label,
+                      color: preset.color,
+                      selected:
+                          state.accentColorValue == preset.color.toARGB32() &&
+                              accentSource == AccentColorSource.preset,
+                      onTap: () {
+                        state.setAccentColor(preset.color);
+                      },
+                    ),
+                  )
+                  .toList(),
+            )
+          else if (accentSource == AccentColorSource.custom)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 220,
+                  child: TextField(
+                    controller: _accentController,
+                    focusNode: _accentFocusNode,
+                    textCapitalization: TextCapitalization.characters,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(
+                        RegExp(r'[0-9a-fA-F#]'),
+                      ),
+                      LengthLimitingTextInputFormatter(7),
+                    ],
+                    decoration: InputDecoration(
+                      labelText: 'Hex color',
+                      prefixText: '#',
+                      errorText: _accentError,
+                    ),
+                    onChanged: (value) {
+                      final color = _parseHex(value);
+                      if (color == null) {
+                        if (value.replaceAll('#', '').length < 6) {
+                          setState(() {
+                            _accentError = null;
+                          });
+                          return;
+                        }
                         setState(() {
-                          _accentError = null;
+                          _accentError = 'Invalid hex';
                         });
                         return;
                       }
                       setState(() {
-                        _accentError = 'Invalid hex';
+                        _accentError = null;
                       });
-                      return;
-                    }
-                    setState(() {
-                      _accentError = null;
-                    });
-                    state.setAccentColor(color);
-                  },
+                      state.setAccentColor(color);
+                    },
+                  ),
                 ),
-              ),
-            ],
-          )
-        else
-          Row(
-            children: [
-              _AccentPreview(color: state.accentColor),
-              SizedBox(width: space(12)),
-              Expanded(
-                child: Text(
-                  'Uses the dominant artwork color in Now Playing.',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: ColorTokens.textSecondary(context),
-                      ),
+              ],
+            )
+          else
+            Row(
+              children: [
+                _AccentPreview(color: state.accentColor),
+                SizedBox(width: space(12)),
+                Expanded(
+                  child: Text(
+                    'Uses the dominant artwork color in Now Playing.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: ColorTokens.textSecondary(context),
+                        ),
+                  ),
                 ),
-              ),
-            ],
-          ),
-        SizedBox(height: space(16)),
+              ],
+            ),
+          SizedBox(height: space(16)),
+        ],
         _SettingRow(
           title: 'Theme palette',
-          subtitle: 'Tint gradients and hero cards using Now Playing artwork.',
+          subtitle: state.themePaletteSource == ThemePaletteSource.system
+              ? 'Use your device colors, or the default palette if unavailable.'
+              : 'Choose default, system, or Now Playing artwork colors.',
           trailing: SegmentedButton<ThemePaletteSource>(
             style: segmentedStyle,
             segments: ThemePaletteSource.values
