@@ -464,23 +464,21 @@ class _SearchViewState extends State<_SearchView> {
   void _onChanged(String value) {
     _debounce?.cancel();
     final state = context.read<AppState>();
+    state.setSearchQuery(value);
     if (value.trim().isEmpty) {
-      // Clear search but don't exit search mode
-      state.searchLibrary('');
       return;
     }
-    state.setSearchQuery(value);
     _debounce = Timer(const Duration(milliseconds: 250), () {
-      state.searchLibrary(value);
+      if (state.isSearching && state.searchQuery == value) {
+        state.searchLibrary(value);
+      }
     });
   }
 
   void _clear() {
     _controller.clear();
-    // Clear search but don't exit search mode
-    context.read<AppState>().searchLibrary('');
+    _onChanged('');
     _focusNode.requestFocus();
-    setState(() {});
   }
 
   @override

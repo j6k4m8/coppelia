@@ -469,11 +469,7 @@ extension AppStateSessionExtension on AppState {
     _selectedAlbum = null;
     _selectedArtist = null;
     _selectedGenre = null;
-    _searchRequestId += 1;
-    _searchQuery = '';
-    _searchResults = null;
-    _isSearching = false;
-    _isSearchLoading = false;
+    clearSearch(notify: false);
     _playlistTracks = [];
     _smartListTracks = [];
     _isLoadingSmartList = false;

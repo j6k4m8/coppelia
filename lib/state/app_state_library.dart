@@ -571,24 +571,11 @@ extension AppStateLibraryExtension on AppState {
 
   /// Performs a search across the library.
   Future<void> searchLibrary(String query) async {
+    setSearchQuery(query, notify: false);
+    final requestId = _searchRequestId;
     final trimmed = query.trim();
-    final requestId = ++_searchRequestId;
-    _searchRestoredFromHistory = false;
-
-    if (!_isSearching) {
-      _isSearching = true;
-    }
-
-    if (trimmed.isEmpty) {
-      _searchQuery = '';
-      _searchResults = null;
-      _isSearchLoading = false;
-      _notify();
-      return;
-    }
-    _searchQuery = query;
-    _isSearchLoading = true;
     _notify();
+    if (trimmed.isEmpty) return;
 
     if (_offlineMode || _preferLocalSearch) {
       await LogService.instance.then((log) => log.info(
@@ -610,6 +597,7 @@ extension AppStateLibraryExtension on AppState {
             '${_searchResults?.playlists.length ?? 0} playlists',
           ));
 
+      if (!_isSearchRequestActive(requestId, trimmed)) return;
       _isSearchLoading = false;
       _notify();
       return;
@@ -750,7 +738,16 @@ extension AppStateLibraryExtension on AppState {
 
   /// Updates the search query without triggering a network request.
   void setSearchQuery(String query, {bool notify = true}) {
-    _searchQuery = query;
+    final trimmed = query.trim();
+    // Invalidate old hits as soon as typing starts, before the debounce fires.
+    _searchRequestId++;
+    if (trimmed.isEmpty || trimmed != _searchQuery.trim()) {
+      _searchResults = null;
+    }
+    _searchQuery = trimmed.isEmpty ? '' : query;
+    _isSearching = true;
+    _isSearchLoading = trimmed.isNotEmpty;
+    _searchRestoredFromHistory = false;
     if (notify) {
       _notify();
     }
@@ -758,6 +755,7 @@ extension AppStateLibraryExtension on AppState {
 
   /// Clears the current search results.
   void clearSearch({bool notify = true}) {
+    _searchRequestId++;
     _searchQuery = '';
     _searchResults = null;
     _isSearching = false;

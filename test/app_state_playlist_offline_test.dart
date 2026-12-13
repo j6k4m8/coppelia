@@ -7,6 +7,7 @@ import 'package:coppelia/models/playback_resume_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:coppelia/ui/screens/home_screen.dart';
 import 'package:coppelia/ui/widgets/server_error_banner.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter/services.dart';
@@ -1876,6 +1877,33 @@ void main() {
       playback: playback
     );
   }
+
+  testWidgets('editing invalidates old results and Clear cancels the debounce',
+      (tester) async {
+    await tester.runAsync(() => LogService.instance);
+    final h = await buildServerRaceState();
+    final hits = SearchResults(albums: [_album('iron')]);
+    when(() => h.client.searchLibrary('iron')).thenAnswer((_) async => hits);
+    await h.state.setSidebarWidth(310, persist: false);
+    h.state.requestSearchFocus();
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+      value: h.state,
+      child: const MaterialApp(home: HomeScreen()),
+    ));
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'iron');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(h.state.searchResults, same(hits));
+    await tester.enterText(field, 'iron maiden');
+    await tester.pump();
+    expect(h.state.searchResults, isNull);
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(h.state.searchQuery, isEmpty);
+    verifyNever(() => h.client.searchLibrary('iron maiden'));
+    await tester.pumpWidget(const SizedBox.shrink());
+    h.dispose();
+  });
 
   test('old track browse must not populate the new profile', () async {
     final h = await buildServerRaceState();
