@@ -8,7 +8,7 @@ extension AppStateLibraryExtension on AppState {
   }) async {
     final generation = _captureServerGeneration(forLibrary: true);
     final isSamePlaylist = _selectedPlaylist?.id == playlist.id;
-    if (!isSamePlaylist) _recordDetailEntry();
+    if (!isSamePlaylist || _hasOpenSearch) _recordDetailEntry();
     _selectedPlaylist = playlist;
     _selectedSmartList = null;
     _smartListTracks = [];
@@ -92,7 +92,7 @@ extension AppStateLibraryExtension on AppState {
   /// Selects a Smart List and loads its tracks.
   Future<void> selectSmartList(SmartList list) async {
     final isSameSmartList = _selectedSmartList?.id == list.id;
-    if (!isSameSmartList) _recordDetailEntry();
+    if (!isSameSmartList || _hasOpenSearch) _recordDetailEntry();
     _selectedSmartList = list;
     _selectedView = LibraryView.home;
     _offlineOnlyFilter = false;
@@ -474,7 +474,8 @@ extension AppStateLibraryExtension on AppState {
       return;
     }
     final previous = _viewHistory.removeLast();
-    if (previous.playlist == null &&
+    if (previous.searchQuery == null &&
+        previous.playlist == null &&
         previous.smartList == null &&
         previous.album == null &&
         previous.artist == null &&
@@ -490,12 +491,67 @@ extension AppStateLibraryExtension on AppState {
     _selectedArtist = previous.artist;
     _selectedGenre = previous.genre;
     _playlistTracks = previous.playlistTracks;
-    _smartListTracks = previous.smartListTracks;
+    final smartList = previous.smartList;
+    _smartListTracks = _offlineMode && smartList != null
+        ? _buildSmartListTracks(smartList)
+        : previous.smartListTracks;
     _albumTracks = previous.albumTracks;
     _artistTracks = previous.artistTracks;
     _genreTracks = previous.genreTracks;
     _offlineOnlyFilter = previous.offlineOnly;
+    _restoreSearchFromHistory(previous);
     _notify();
+  }
+
+  /// Reopens the search saved in a history entry without a new request.
+  void _restoreSearchFromHistory(_BrowseHistoryEntry entry) {
+    final query = entry.searchQuery;
+    if (query == null) return;
+    _searchQuery = query;
+    _isSearching = true;
+    _searchRestoredFromHistory = true;
+    final hits = entry.searchResults;
+    if (!_offlineMode || hits == null) {
+      _searchResults = hits;
+      return;
+    }
+    final pending = _offlineLibraryReady;
+    if (pending == null) {
+      _searchResults = _offlineSearchResults(hits);
+      return;
+    }
+    _isSearchLoading = true;
+    final requestId = _searchRequestId;
+    unawaited(pending.future.then((_) {
+      if (!_isSearchRequestActive(requestId, query.trim())) return;
+      _searchResults = _offlineMode ? _offlineSearchResults(hits) : hits;
+      _isSearchLoading = false;
+      _notify();
+    }));
+  }
+
+  SearchResults _offlineSearchResults(SearchResults hits) {
+    // A download may have been removed since the library was loaded.
+    late final playable = _filterPinnedTracks(_libraryTracks);
+    late final albumIds = playable.map((track) => track.albumId).toSet();
+    late final artistIds = playable.expand((track) => track.artistIds).toSet();
+    late final trackIds = playable.map((t) => t.id).toSet();
+    late final genres = playable
+        .expand((track) => track.genres)
+        .map((name) => name.toLowerCase())
+        .toSet();
+    return SearchResults(
+      tracks: _filterPinnedTracks(hits.tracks),
+      albums: hits.albums.where((a) => albumIds.contains(a.id)).toList(),
+      artists: hits.artists.where((a) => artistIds.contains(a.id)).toList(),
+      playlists: hits.playlists
+          .where((p) =>
+              _offlinePlaylistTracks[p.id]?.any(trackIds.contains) ?? false)
+          .toList(),
+      genres: hits.genres
+          .where((g) => genres.contains(g.name.toLowerCase()))
+          .toList(),
+    );
   }
 
   /// Navigates to an album by identifier.
@@ -557,23 +613,17 @@ extension AppStateLibraryExtension on AppState {
 
   /// Performs a search across the library.
   Future<void> searchLibrary(String query) async {
+    setSearchQuery(query, notify: false);
+    final requestId = _searchRequestId;
     final trimmed = query.trim();
-    final requestId = ++_searchRequestId;
-
-    if (!_isSearching) {
-      _isSearching = true;
-    }
-
-    if (trimmed.isEmpty) {
-      _searchQuery = '';
-      _searchResults = null;
-      _isSearchLoading = false;
-      _notify();
-      return;
-    }
-    _searchQuery = query;
-    _isSearchLoading = true;
     _notify();
+    if (trimmed.isEmpty) return;
+
+    final pending = _offlineLibraryReady;
+    if (pending != null) {
+      await pending.future;
+      if (!_isSearchRequestActive(requestId, trimmed)) return;
+    }
 
     if (_offlineMode || _preferLocalSearch) {
       await LogService.instance.then((log) => log.info(
@@ -595,6 +645,7 @@ extension AppStateLibraryExtension on AppState {
             '${_searchResults?.playlists.length ?? 0} playlists',
           ));
 
+      if (!_isSearchRequestActive(requestId, trimmed)) return;
       _isSearchLoading = false;
       _notify();
       return;
@@ -735,7 +786,16 @@ extension AppStateLibraryExtension on AppState {
 
   /// Updates the search query without triggering a network request.
   void setSearchQuery(String query, {bool notify = true}) {
-    _searchQuery = query;
+    final trimmed = query.trim();
+    // Invalidate old hits as soon as typing starts, before the debounce fires.
+    _searchRequestId++;
+    if (trimmed.isEmpty || trimmed != _searchQuery.trim()) {
+      _searchResults = null;
+    }
+    _searchQuery = trimmed.isEmpty ? '' : query;
+    _isSearching = true;
+    _isSearchLoading = trimmed.isNotEmpty;
+    _searchRestoredFromHistory = false;
     if (notify) {
       _notify();
     }
@@ -743,10 +803,12 @@ extension AppStateLibraryExtension on AppState {
 
   /// Clears the current search results.
   void clearSearch({bool notify = true}) {
+    _searchRequestId++;
     _searchQuery = '';
     _searchResults = null;
     _isSearching = false;
     _isSearchLoading = false;
+    _searchRestoredFromHistory = false;
     if (notify) {
       _notify();
     }
@@ -783,6 +845,7 @@ extension AppStateLibraryExtension on AppState {
     if (_searchQuery.isEmpty && !_isSearching) {
       _isSearching = true;
     }
+    _searchRestoredFromHistory = false;
     _searchFocusRequest += 1;
     _notify();
   }
@@ -1542,7 +1605,7 @@ extension AppStateLibraryExtension on AppState {
   Future<void> selectAlbum(Album album, {bool offlineOnly = false}) async {
     final generation = _captureServerGeneration(forLibrary: true);
     final isSameAlbum = _selectedAlbum?.id == album.id;
-    if (!isSameAlbum) _recordDetailEntry();
+    if (!isSameAlbum || _hasOpenSearch) _recordDetailEntry();
     _selectedPlaylist = null;
     _playlistTracks = [];
     _selectedSmartList = null;
@@ -1646,7 +1709,7 @@ extension AppStateLibraryExtension on AppState {
   Future<void> selectArtist(Artist artist, {bool offlineOnly = false}) async {
     final generation = _captureServerGeneration(forLibrary: true);
     final isSameArtist = _selectedArtist?.id == artist.id;
-    if (!isSameArtist) _recordDetailEntry();
+    if (!isSameArtist || _hasOpenSearch) _recordDetailEntry();
     _selectedPlaylist = null;
     _playlistTracks = [];
     _selectedSmartList = null;
@@ -1716,7 +1779,7 @@ extension AppStateLibraryExtension on AppState {
   Future<void> selectGenre(Genre genre) async {
     final generation = _captureServerGeneration(forLibrary: true);
     final isSameGenre = _selectedGenre?.id == genre.id;
-    if (!isSameGenre) _recordDetailEntry();
+    if (!isSameGenre || _hasOpenSearch) _recordDetailEntry();
     _selectedPlaylist = null;
     _playlistTracks = [];
     _selectedSmartList = null;
@@ -1736,7 +1799,15 @@ extension AppStateLibraryExtension on AppState {
         _selectedGenre?.id != genre.id) {
       return;
     }
-    if (cached.isNotEmpty) {
+    if (_offlineMode && !cached.any(isTrackAvailableOffline)) {
+      final name = genre.name.toLowerCase();
+      _genreTracks = _libraryTracks
+          .where((t) =>
+              isTrackAvailableOffline(t) &&
+              t.genres.any((g) => g.toLowerCase() == name))
+          .toList();
+      _notify();
+    } else if (cached.isNotEmpty) {
       _genreTracks = cached;
       _notify();
     }
@@ -1796,6 +1867,7 @@ extension AppStateLibraryExtension on AppState {
 
   /// Plays tracks from search results.
   Future<void> playFromSearch(MediaItem track) async {
+    if (_offlineMode && !isTrackAvailableOffline(track)) return;
     final tracks = _searchResults?.tracks ?? const <MediaItem>[];
     await playFromList(tracks, track);
   }

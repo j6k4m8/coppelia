@@ -236,13 +236,27 @@ extension AppStateOfflineExtension on AppState {
     _tracksLoadCompleter = null;
     _offlineMode = enabled;
     _cacheStore.localPlaybackOnly = enabled;
-    if (enabled) await _restrictPlaybackToOffline();
-    if (enabled) await _cacheStore.cancelDownloads();
-    await _settingsStore.saveOfflineMode(enabled);
     if (enabled) {
-      await _applyOfflineModeData();
+      clearSearch(notify: false);
+      // Searches and Back must not use the online collections during startup.
+      final ready = Completer<void>.sync();
+      _offlineLibraryReady = ready;
+      try {
+        await _restrictPlaybackToOffline();
+        await _cacheStore.cancelDownloads();
+        if (_offlineLibraryReady != ready) return;
+        await _settingsStore.saveOfflineMode(true);
+        if (_offlineLibraryReady == ready) await _applyOfflineModeData();
+      } finally {
+        if (_offlineLibraryReady == ready) _offlineLibraryReady = null;
+        ready.complete();
+      }
       return;
     }
+    _offlineLibraryReady = null;
+    _offlinePlaylistTracks.clear();
+    await _settingsStore.saveOfflineMode(false);
+    if (_offlineMode) return;
     _offlineOnlyFilter = false;
     _libraryTracks = [];
     _tracksOffset = 0;
@@ -1242,7 +1256,11 @@ extension AppStateOfflineExtension on AppState {
   }
 
   /// Returns offline-ready playlists based on pinned tracks.
-  Future<List<Playlist>> loadOfflinePlaylists() async {
+  Future<List<Playlist>> loadOfflinePlaylists() => _loadOfflinePlaylists();
+
+  Future<List<Playlist>> _loadOfflinePlaylists({
+    Map<String, Set<String>>? trackIds,
+  }) async {
     if (_pinnedAudio.isEmpty) {
       return [];
     }
@@ -1251,6 +1269,8 @@ extension AppStateOfflineExtension on AppState {
     for (final playlist in playlists) {
       final tracks = await _cacheStore.loadPlaylistTracks(playlist.id);
       if (tracks.any(isTrackAvailableOffline)) {
+        trackIds?[playlist.id] =
+            tracks.where(isTrackAvailableOffline).map((t) => t.id).toSet();
         offline.add(playlist);
       }
     }
@@ -1349,11 +1369,11 @@ extension AppStateOfflineExtension on AppState {
     if (!_offlineMode) return;
     final generation = _captureServerGeneration(forLibrary: true);
     _isLoadingLibrary = true;
-    clearSearch(notify: false);
     _notify();
     final pins = await _cacheStore.loadPinnedAudio();
-    if (!_isCurrentServerGeneration(generation)) return;
+    if (!_offlineMode || !_isCurrentServerGeneration(generation)) return;
     _pinnedAudio = pins.map(_audioKey).toSet();
+    final playlistTracks = <String, Set<String>>{};
     final (
       tracks,
       albums,
@@ -1368,14 +1388,14 @@ extension AppStateOfflineExtension on AppState {
       loadOfflineTracks(),
       loadOfflineAlbums(),
       loadOfflineArtists(),
-      loadOfflinePlaylists(),
+      _loadOfflinePlaylists(trackIds: playlistTracks),
       _cacheStore.loadGenres(),
       _cacheStore.loadLibraryStats(),
       _cacheStore.loadFavoriteTracks(),
       _cacheStore.loadFavoriteAlbums(),
       _cacheStore.loadFavoriteArtists(),
     ).wait;
-    if (!_isCurrentServerGeneration(generation)) return;
+    if (!_offlineMode || !_isCurrentServerGeneration(generation)) return;
     final albumIds = albums.map((album) => album.id).toSet();
     final artistIds = artists.map((artist) => artist.id).toSet();
     _libraryTracks = tracks;
@@ -1391,6 +1411,7 @@ extension AppStateOfflineExtension on AppState {
         .toList();
     _artists = artists;
     _playlists = playlists;
+    _offlinePlaylistTracks = playlistTracks;
     _genres = genres;
     _libraryStats = stats;
     _favoriteTracks = _filterPinnedTracks(favorites);

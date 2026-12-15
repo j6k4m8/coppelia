@@ -7,6 +7,7 @@ import 'package:coppelia/models/playback_resume_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:coppelia/ui/screens/home_screen.dart';
 import 'package:coppelia/ui/widgets/server_error_banner.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter/services.dart';
@@ -26,6 +27,7 @@ import 'package:coppelia/models/smart_list.dart';
 import 'package:coppelia/models/cached_audio_entry.dart';
 import 'package:coppelia/models/download_task.dart';
 import 'package:coppelia/models/saved_server.dart';
+import 'package:coppelia/models/search_results.dart';
 import 'package:coppelia/models/track_status_icon_state.dart';
 import 'package:coppelia/services/cache_store.dart';
 import 'package:coppelia/services/chromecast_service.dart';
@@ -1205,6 +1207,232 @@ void main() {
       (state) => state.selectedGenre != null,
     );
 
+    const searchResults = SearchResults(
+      tracks: [],
+      albums: [],
+    );
+
+    /// Builds a state with empty detail loads and a stubbed server search.
+    ({AppState state, _MockCacheStore cacheStore, _MockJellyfinClient client})
+        buildSearchState() {
+      final cacheStore = _MockCacheStore();
+      final client = _MockJellyfinClient();
+      final settings = _MockSettingsStore();
+      when(() => settings.saveOfflineMode(any())).thenAnswer((_) async {});
+      final state = buildState(
+        cacheStore: cacheStore,
+        client: client,
+        playback: _MockPlaybackController(),
+        serverStore: _MockServerStore(),
+        settingsStore: settings,
+      );
+      addTearDown(state.dispose);
+      when(() => cacheStore.loadPlaylistTracks(any()))
+          .thenAnswer((_) async => const <MediaItem>[]);
+      when(() => client.fetchPlaylistTracks(any()))
+          .thenAnswer((_) async => const <MediaItem>[]);
+      when(() => cacheStore.loadAlbumTracks(any()))
+          .thenAnswer((_) async => const <MediaItem>[]);
+      when(() => client.fetchAlbumTracks(any()))
+          .thenAnswer((_) async => const <MediaItem>[]);
+      when(() => cacheStore.loadArtistTracks(any()))
+          .thenAnswer((_) async => const <MediaItem>[]);
+      when(() => client.fetchArtistTracks(any()))
+          .thenAnswer((_) async => const <MediaItem>[]);
+      when(() => cacheStore.saveArtistTracks(any(), any()))
+          .thenAnswer((_) async {});
+      when(() => cacheStore.loadGenreTracks(any()))
+          .thenAnswer((_) async => const <MediaItem>[]);
+      when(() => client.fetchGenreTracks(any()))
+          .thenAnswer((_) async => const <MediaItem>[]);
+      when(() => cacheStore.saveGenreTracks(any(), any()))
+          .thenAnswer((_) async {});
+      when(() => client.searchLibrary(any()))
+          .thenAnswer((_) async => searchResults);
+      return (state: state, cacheStore: cacheStore, client: client);
+    }
+
+    test('Back during an offline switch restores only downloaded results',
+        () async {
+      final (:state, :cacheStore, :client) = buildSearchState();
+      final album = _album('local');
+      final track = _track('local', albumId: album.id);
+      when(() => client.searchLibrary('test')).thenAnswer((_) async =>
+          SearchResults(
+              tracks: [_track('remote'), track],
+              albums: [album, _album('remote')]));
+      when(() => cacheStore.loadPinnedAudio())
+          .thenAnswer((_) async => {track.streamUrl});
+      when(() => cacheStore.loadCachedAudioEntries()).thenAnswer((_) async => [
+            CachedAudioEntry(
+                cacheKey: track.streamUrl,
+                title: track.title,
+                album: track.album,
+                artists: track.artists,
+                cachedAt: DateTime(2026),
+                bytes: 1,
+                mediaItem: track),
+          ]);
+      await state.refreshMediaCacheBytes();
+      await state.searchLibrary('test');
+      await state.selectAlbum(album);
+      final switching = state.setOfflineMode(true);
+      state.goBack();
+      expect(state.searchResults, isNull);
+      await switching;
+      expect(state.searchQuery, 'test');
+      expect(state.searchResults!.tracks, [track]);
+      expect(state.searchResults!.albums, [album]);
+      verify(() => client.searchLibrary('test')).called(1);
+    });
+
+    void expectSearchRestored(AppState state, String query) {
+      expect(state.isSearching, isTrue);
+      expect(state.searchQuery, query);
+      expect(state.searchResults, same(searchResults));
+      expect(state.isSearchLoading, isFalse);
+      expect(state.searchRestoredFromHistory, isTrue);
+    }
+
+    void testSearchDetailBackNavigation(
+      String detail,
+      Future<void> Function(AppState state) select,
+      bool Function(AppState state) isSelected,
+    ) {
+      test('$detail opened from search returns to the search results',
+          () async {
+        final (:state, cacheStore: _, :client) = buildSearchState();
+
+        await state.searchLibrary('needle');
+        await select(state);
+
+        expect(isSelected(state), isTrue);
+        expect(state.isSearching, isFalse);
+        expect(state.searchQuery, isEmpty);
+        state.goBack();
+        expectSearchRestored(state, 'needle');
+        expect(isSelected(state), isFalse);
+        expect(state.selectedView, LibraryView.home);
+        // The results come from history, not from a second request.
+        verify(() => client.searchLibrary('needle')).called(1);
+
+        // Back from the restored search leaves search for the screen beneath.
+        state.goBack();
+        expect(state.isSearching, isFalse);
+        expect(state.searchQuery, isEmpty);
+        expect(state.selectedView, LibraryView.home);
+        expect(state.canGoBack, isFalse);
+        verifyNever(() => client.searchLibrary(any()));
+      });
+    }
+
+    testSearchDetailBackNavigation(
+      'playlist',
+      (state) => state.selectPlaylist(
+        const Playlist(
+          id: 'playlist-search',
+          name: 'Playlist',
+          trackCount: 1,
+          imageUrl: null,
+        ),
+      ),
+      (state) => state.selectedPlaylist != null,
+    );
+    testSearchDetailBackNavigation(
+      'Smart List',
+      (state) => state.selectSmartList(_titleContainsSmartList('Needle')),
+      (state) => state.selectedSmartList != null,
+    );
+    testSearchDetailBackNavigation(
+      'album',
+      (state) => state.selectAlbum(_album('search')),
+      (state) => state.selectedAlbum != null,
+    );
+    testSearchDetailBackNavigation(
+      'artist',
+      (state) => state.selectArtist(_artist('search')),
+      (state) => state.selectedArtist != null,
+    );
+    testSearchDetailBackNavigation(
+      'genre',
+      (state) => state.selectGenre(_genre('search')),
+      (state) => state.selectedGenre != null,
+    );
+
+    test('Go to artist from a search result returns to the search results',
+        () async {
+      final (:state, :cacheStore, :client) = buildSearchState();
+      final artist = _artist('by-id');
+      when(() => cacheStore.loadArtists()).thenAnswer((_) async => [artist]);
+      when(() => client.fetchArtists()).thenAnswer((_) async => [artist]);
+      when(() => cacheStore.saveArtists(any())).thenAnswer((_) async {});
+
+      await state.searchLibrary('needle');
+      await state.selectArtistById(artist.id);
+
+      expect(state.selectedArtist?.id, artist.id);
+      expect(state.isSearching, isFalse);
+      state.goBack();
+      expectSearchRestored(state, 'needle');
+      expect(state.selectedArtist, isNull);
+    });
+
+    test('search opened over an artist returns to search, then the artist',
+        () async {
+      final (:state, cacheStore: _, client: _) = buildSearchState();
+      final artist = _artist('under-search');
+      final album = _album('from-search');
+
+      await state.selectArtist(artist);
+      state.requestSearchFocus();
+      await state.searchLibrary('needle');
+      await state.selectAlbum(album);
+      expect(state.selectedAlbum, same(album));
+
+      state.goBack();
+      expectSearchRestored(state, 'needle');
+      expect(state.selectedArtist, same(artist));
+      expect(state.selectedAlbum, isNull);
+
+      state.goBack();
+      expect(state.isSearching, isFalse);
+      expect(state.selectedArtist, same(artist));
+
+      state.goBack();
+      expect(state.selectedArtist, isNull);
+      expect(state.selectedView, LibraryView.home);
+      expect(state.canGoBack, isFalse);
+    });
+
+    test('history keeps entries that differ only by search query', () async {
+      final (:state, cacheStore: _, client: _) = buildSearchState();
+      final artist = _artist('same');
+
+      await state.selectArtist(artist);
+      await state.searchLibrary('first');
+      await state.selectArtist(artist);
+      // The same search again must not add another Back step.
+      await state.searchLibrary('first');
+      await state.selectArtist(artist);
+      await state.searchLibrary('second');
+      await state.selectArtist(artist);
+
+      state.goBack();
+      expectSearchRestored(state, 'second');
+      state.goBack();
+      expect(state.isSearching, isFalse);
+      state.goBack();
+      expectSearchRestored(state, 'first');
+      expect(state.selectedArtist, same(artist));
+      state.goBack();
+      expect(state.isSearching, isFalse);
+      expect(state.selectedArtist, same(artist));
+      state.goBack();
+      expect(state.selectedArtist, isNull);
+      expect(state.selectedView, LibraryView.home);
+      expect(state.canGoBack, isFalse);
+    });
+
     test('playlist opened from a list returns to that list', () async {
       final cacheStore = _MockCacheStore();
       final client = _MockJellyfinClient();
@@ -1695,6 +1923,51 @@ void main() {
       playback: playback
     );
   }
+
+  testWidgets('editing invalidates old results and Clear cancels the debounce',
+      (tester) async {
+    await tester.runAsync(() => LogService.instance);
+    final h = await buildServerRaceState();
+    final hits = SearchResults(albums: [_album('iron')]);
+    when(() => h.client.searchLibrary('iron')).thenAnswer((_) async => hits);
+    await h.state.setSidebarWidth(310, persist: false);
+    h.state.requestSearchFocus();
+    await tester.pumpWidget(ChangeNotifierProvider.value(
+      value: h.state,
+      child: const MaterialApp(home: HomeScreen()),
+    ));
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'iron');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(h.state.searchResults, same(hits));
+    await tester.enterText(field, 'iron maiden');
+    await tester.pump();
+    expect(h.state.searchResults, isNull);
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(h.state.searchQuery, isEmpty);
+    verifyNever(() => h.client.searchLibrary('iron maiden'));
+    await tester.pumpWidget(const SizedBox.shrink());
+    h.dispose();
+  });
+
+  test('Back restores search without reloading the Albums screen', () async {
+    final h = await buildServerRaceState();
+    final album = _album('needle');
+    final hits = SearchResults(albums: [album]);
+    when(() => h.client.searchLibrary('needle')).thenAnswer((_) async => hits);
+    when(() => h.cache.loadAlbumTracks(album.id)).thenAnswer((_) async => []);
+    when(() => h.client.fetchAlbumTracks(album.id)).thenAnswer((_) async => []);
+    h.state.selectLibraryView(LibraryView.albums);
+    await h.state.searchLibrary('needle');
+    await h.state.selectAlbum(album);
+    clearInteractions(h.cache);
+    h.state.goBack();
+    expect(h.state.searchResults, same(hits));
+    verifyNever(() => h.cache.loadAlbums());
+    h.state.goBack();
+    expect(h.state.selectedView, LibraryView.albums);
+  });
 
   test('old track browse must not populate the new profile', () async {
     final h = await buildServerRaceState();
