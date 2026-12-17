@@ -5,9 +5,18 @@ import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.CastDevice
 import com.google.android.gms.cast.framework.CastContext
 import com.ryanheise.audioservice.AudioServiceActivity
+import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : AudioServiceActivity() {
     private val castKeys = CastVolumeKeys()
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        // audio_service keeps the engine alive across activities during playback.
+        if (!flutterEngine.plugins.has(AudioEffectsPlugin::class.java)) {
+            flutterEngine.plugins.add(AudioEffectsPlugin())
+        }
+    }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
         castKeys.handle(event.keyCode, event.action, event.repeatCount, ::adjustCastVolume) ||

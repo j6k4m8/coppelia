@@ -6,6 +6,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:media_kit/media_kit.dart' as media_kit;
 
 import '../models/media_item.dart';
+import 'android_audio_effects.dart';
 import 'cache_store.dart';
 import 'log_service.dart';
 
@@ -185,9 +186,14 @@ abstract class _PlaybackEngine {
 
 class _JustAudioPlaybackEngine implements _PlaybackEngine {
   _JustAudioPlaybackEngine({AudioPlayer? player})
-      : _player = player ?? AudioPlayer();
+      : _player = player ?? AudioPlayer() {
+    if (Platform.isAndroid) {
+      _audioEffects = AndroidAudioEffects(_player.playerEventStream);
+    }
+  }
 
   final AudioPlayer _player;
+  AndroidAudioEffects? _audioEffects;
   int _queueRevision = 0;
   bool _gaplessPlayback = true;
 
@@ -384,7 +390,10 @@ class _JustAudioPlaybackEngine implements _PlaybackEngine {
   }
 
   @override
-  Future<void> dispose() => _player.dispose();
+  Future<void> dispose() async {
+    await _audioEffects?.dispose();
+    await _player.dispose();
+  }
 
   Future<AudioSource> _buildSource(
     MediaItem item,
