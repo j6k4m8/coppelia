@@ -13,7 +13,12 @@ for i in "${!abis[@]}"; do
   grep -F "package: name='com.matelsky.coppelia' versionCode='$code' versionName='${version%+*}'" <<<"$info"
   grep -Fx "native-code: '${abis[i]}'" <<<"$info"
   cert=$("$build_tools/apksigner" verify --print-certs "$apk")
-  grep -Fx "Signer #1 certificate SHA-256 digest: $signer" <<<"$cert"
+  # Build Tools 37 changed the prefix from "Signer #1" to "V2 Signer".
+  digests=$(sed -n 's/^.*certificate SHA-256 digest: //p' <<<"$cert" | sort -u)
+  if [[ "$digests" != "$signer" ]]; then
+    echo "Unexpected signing certificate for $apk (SHA-256 $digests)" >&2
+    exit 1
+  fi
   manifest=$("$build_tools/aapt" dump xmltree "$apk" AndroidManifest.xml)
   if grep -Fq 'com.google.android.gms.cast' <<<"$manifest"; then
     echo "Google Cast SDK found in $apk" >&2
