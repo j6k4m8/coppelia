@@ -1,0 +1,8 @@
+What's new in 0.2.0
+
+* Save multiple Jellyfin servers and switch between accounts.
+* Pick up where you left off with your full queue and playback position.
+* Resume interrupted downloads and keep cached music available offline.
+* Go back to your search results without losing your place.
+* Follow your system colors and use your Android equalizer during playback.
+* Cast music to a Chromecast receiver.

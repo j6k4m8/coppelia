@@ -3047,7 +3047,8 @@ class _AppSettingsState extends State<_AppSettings> {
       return '$base/Coppelia-linux.tar.gz';
     }
     if (Platform.isAndroid) {
-      return '$base/Coppelia-android.apk';
+      // Android releases have separate APKs by ABI and Cast support.
+      return 'https://github.com/j6k4m8/coppelia/releases/tag/$tag';
     }
     if (Platform.isIOS) {
       return '$base/Coppelia-ios-simulator.zip';

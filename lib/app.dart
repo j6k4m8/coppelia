@@ -48,7 +48,9 @@ class CoppeliaApp extends StatelessWidget {
             playback: playback,
             serverStore: serverStore,
             settingsStore: settingsStore,
-            chromecast: ChromecastService.instance,
+            chromecast: ChromecastService.instance.isAvailable
+                ? ChromecastService.instance
+                : null,
           );
           if (Platform.isLinux) {
             AudioService.init(

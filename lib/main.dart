@@ -27,7 +27,12 @@ Future<void> main() async {
       androidNotificationChannelName: 'Coppelia Playback',
       androidNotificationOngoing: true,
     );
-    await ChromecastService.instance.initialize();
+    try {
+      await ChromecastService.instance.initialize();
+    } on Exception catch (error, stack) {
+      // Cast is optional, including when Play services are missing or outdated.
+      await logService.error('Chromecast initialization failed', error, stack);
+    }
   }
   if (Platform.isLinux || Platform.isMacOS || Platform.isWindows) {
     logService.info('Initializing MediaKit for desktop platforms');

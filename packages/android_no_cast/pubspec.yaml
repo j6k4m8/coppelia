@@ -1,0 +1,20 @@
+name: android_no_cast
+description: Disable Google Cast on Android builds without Google Play services.
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ^3.12.0
+  flutter: ">=3.44.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_chrome_cast: ^2.0.0
+
+flutter:
+  plugin:
+    implements: flutter_chrome_cast
+    platforms:
+      android:
+        dartPluginClass: AndroidNoCast
