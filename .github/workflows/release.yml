@@ -55,8 +55,10 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
 
-      - name: Install dependencies
-        run: flutter pub get
+      - name: Install dependencies with the checked-in CocoaPods configuration
+        run: |
+          flutter config --no-enable-swift-package-manager
+          flutter pub get --enforce-lockfile
 
       - name: Build iOS app (Simulator)
         run: flutter build ios --simulator --no-codesign
@@ -103,7 +105,7 @@ jobs:
 
       - name: Install dependencies
         working-directory: ${{ env.ANDROID_BUILD_DIR }}
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Set up Android signing
         working-directory: ${{ env.ANDROID_BUILD_DIR }}
@@ -129,7 +131,7 @@ jobs:
         working-directory: ${{ env.ANDROID_BUILD_DIR }}
         run: |
           flutter clean
-          flutter pub get
+          flutter pub get --enforce-lockfile
           flutter build apk --release --split-per-abi --target-platform=android-arm
 
       - name: Package Android armeabi-v7a APK
@@ -140,7 +142,7 @@ jobs:
         working-directory: ${{ env.ANDROID_BUILD_DIR }}
         run: |
           flutter clean
-          flutter pub get
+          flutter pub get --enforce-lockfile
           flutter build apk --release --split-per-abi --target-platform=android-arm64
 
       - name: Package Android arm64-v8a APK
@@ -151,23 +153,30 @@ jobs:
         working-directory: ${{ env.ANDROID_BUILD_DIR }}
         run: |
           flutter clean
-          flutter pub get
+          flutter pub get --enforce-lockfile
           flutter build apk --release --split-per-abi --target-platform=android-x64
 
       - name: Package Android x86_64 APK
         working-directory: ${{ env.ANDROID_BUILD_DIR }}
         run: cp build/app/outputs/flutter-apk/app-x86_64-release.apk "$GITHUB_WORKSPACE/Coppelia-android-x86_64.apk"
 
-      - name: Build Android bundle
+      - name: Verify F-Droid APKs
+        run: |
+          tools/check-fdroid-apks.sh
+
+      # Opt into native Cast only in the disposable Android build copy.
+      # Keep the standard APK names and Flutter commands above in sync with fdroiddata.
+      - name: Build Google Cast APKs and Play bundle
         working-directory: ${{ env.ANDROID_BUILD_DIR }}
         run: |
           flutter clean
-          flutter pub get
-          flutter build appbundle --release
-
-      - name: Package Android bundle
-        working-directory: ${{ env.ANDROID_BUILD_DIR }}
-        run: cp build/app/outputs/bundle/release/app-release.aab "$GITHUB_WORKSPACE/Coppelia-android.aab"
+          flutter pub remove --offline android_no_cast
+          flutter build apk --release --flavor google --split-per-abi
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            cp "build/app/outputs/flutter-apk/app-$abi-google-release.apk" "$GITHUB_WORKSPACE/Coppelia-android-google-$abi.apk"
+          done
+          flutter build appbundle --release --flavor google
+          cp build/app/outputs/bundle/googleRelease/app-google-release.aab "$GITHUB_WORKSPACE/Coppelia-android.aab"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -175,6 +184,7 @@ jobs:
           name: Coppelia-android
           path: |
             Coppelia-android.aab
+            Coppelia-android-google-*.apk
             Coppelia-android-armeabi-v7a.apk
             Coppelia-android-arm64-v8a.apk
             Coppelia-android-x86_64.apk

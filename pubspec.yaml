@@ -1,7 +1,7 @@
 name: coppelia
 description: A refined, cross-platform Jellyfin-focused music player
 publish_to: "none"
-version: 0.1.2+22
+version: 0.2.0+23
 
 environment:
     sdk: ">=3.3.0 <4.0.0"
@@ -37,6 +37,8 @@ dependencies:
     crypto: ^3.0.7
     dynamic_color: ^1.9.0
     flutter_chrome_cast: ^2.0.0
+    android_no_cast:
+        path: packages/android_no_cast
     dart_cast:
         path: packages/dart_cast
 

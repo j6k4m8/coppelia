@@ -53,7 +53,7 @@ For more screenshots and info about themes, see [the wiki](https://github.com/j6
 -   Repeat playback (track or queue)
 -   Android lockscreen + notification media controls with artwork
 -   Linux desktop support (GTK)
--   Chromecast audio casting on Android, iOS, macOS, Linux, and Windows
+-   Chromecast audio casting on Android (Google build), iOS, macOS, Linux, and Windows
     -   Local cached audio is served through a desktop HTTP media proxy
     -   Playback position, seeking, queue controls, and local handoff are supported
 -   Favorite and unfavorite tracks/albums/artists
@@ -79,7 +79,7 @@ For more screenshots and info about themes, see [the wiki](https://github.com/j6
 
 ## Downloads & Installation
 
-For macOS, iOS, and Android, you can download Coppelia from [the Releases page](https://github.com/j6k4m8/coppelia/releases).
+For macOS 12+, the iOS 15+ Simulator, Linux, and Android, you can download Coppelia from [the Releases page](https://github.com/j6k4m8/coppelia/releases).
 
 ### macOS
 
@@ -91,9 +91,18 @@ xattr -d com.apple.quarantine /path/to/Coppelia.app
 
 ### Android
 
-You may need to enable installation from unknown sources in your device settings.
+Install [Coppelia from F-Droid](https://f-droid.org/packages/com.matelsky.coppelia/) or download an APK from [GitHub Releases](https://github.com/j6k4m8/coppelia/releases). Most phones use `arm64-v8a`.
 
-F-Droid submission is in progress.
+-   The standard APKs match the F-Droid builds and run without Google Play services.
+-   For Chromecast, choose `Coppelia-android-google-<architecture>.apk` (available starting with 0.2.0). These builds require Google Play services.
+
+To build locally, `flutter build apk --release --split-per-abi` produces the standard APKs. For the Google build, use a disposable checkout because the following commands change the pubspec and lockfile.
+
+```sh
+flutter pub get --enforce-lockfile
+flutter pub remove --offline android_no_cast
+flutter build apk --release --flavor google --split-per-abi
+```
 
 ### iOS
 

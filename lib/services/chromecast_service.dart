@@ -25,6 +25,9 @@ class ChromecastService {
       Platform.isWindows ||
       Platform.isLinux;
 
+  /// Mobile builds only expose the picker after native initialization succeeds.
+  bool get isAvailable => _isDesktop || _initialized;
+
   bool _initialized = false;
   int _androidLoadId = 0;
   final int _senderStartedAt = DateTime.now().microsecondsSinceEpoch;
@@ -46,7 +49,9 @@ class ChromecastService {
             GoogleCastDiscoveryCriteriaInitialize.initWithApplicationID(appId),
           )
         : GoogleCastOptionsAndroid(appId: appId);
-    await GoogleCastContext.instance.setSharedInstanceWithOptions(options);
+    final available =
+        await GoogleCastContext.instance.setSharedInstanceWithOptions(options);
+    if (!available) return;
     GoogleCastDiscoveryManager.instance.startDiscovery();
     _initialized = true;
   }

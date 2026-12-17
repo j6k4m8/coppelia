@@ -16,6 +16,10 @@ if (hasReleaseSigning) {
     keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
 
+// Flutter resolves the Dart-only override for standard APKs (including F-Droid).
+// Only the Google distribution registers the native Cast plugin.
+val hasGoogleCast = findProject(":flutter_chrome_cast") != null
+
 val abiCodes = mapOf(
     "armeabi-v7a" to 1,
     "arm64-v8a" to 2,
@@ -45,6 +49,15 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+    }
+
+    if (hasGoogleCast) {
+        flavorDimensions += "distribution"
+        productFlavors {
+            create("google") { dimension = "distribution" }
+        }
+    } else {
+        sourceSets.getByName("main").java.srcDir("src/noCast/kotlin")
     }
 
     dependenciesInfo {
@@ -81,8 +94,10 @@ flutter {
 }
 
 dependencies {
-    // Use the same Cast SDK as flutter_chrome_cast for foreground volume keys.
-    implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
+    if (hasGoogleCast) {
+        // Match flutter_chrome_cast for foreground volume keys.
+        add("googleImplementation", "com.google.android.gms:play-services-cast-framework:21.5.0")
+    }
     testImplementation("junit:junit:4.13.2")
 }
 
