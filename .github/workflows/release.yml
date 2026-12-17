@@ -190,7 +190,8 @@ jobs:
             Coppelia-android-x86_64.apk
 
   build-linux:
-    runs-on: ubuntu-latest
+    # Fastforge 0.6.14 expects the pre-RPM 4.20 BUILD directory layout.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -222,7 +223,7 @@ jobs:
 
       - name: Install Fastforge
         run: |
-          dart pub global activate fastforge
+          dart pub global activate fastforge 0.6.14
           echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
 
       - name: Install appimagetool

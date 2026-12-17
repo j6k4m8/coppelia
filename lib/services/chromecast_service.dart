@@ -52,7 +52,7 @@ class ChromecastService {
     final available =
         await GoogleCastContext.instance.setSharedInstanceWithOptions(options);
     if (!available) return;
-    GoogleCastDiscoveryManager.instance.startDiscovery();
+    await GoogleCastDiscoveryManager.instance.startDiscovery();
     _initialized = true;
   }
 
