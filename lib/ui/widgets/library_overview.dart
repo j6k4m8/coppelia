@@ -659,9 +659,14 @@ class LibraryOverview extends StatelessWidget {
       }
     }
     return SingleChildScrollView(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: children,
+      // Nested grids would otherwise repeat the status bar inset per section.
+      child: MediaQuery.removePadding(
+        context: context,
+        removeTop: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: children,
+        ),
       ),
     );
   }
