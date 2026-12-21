@@ -247,6 +247,10 @@ class BackgroundAudioDownloads {
                 .add(bg.TaskStatusUpdate(activeTask!, bg.TaskStatus.complete));
             return;
           }
+          // On Android, priority 0 starts a user-initiated job per song.
+          // Grouped notifications can miss a job's 10s deadline and cause an
+          // ANR (background_downloader#763). Priority 1 still expedites work.
+          final manualPriority = Platform.isAndroid ? 1 : 0;
           final task = bg.DownloadTask(
             taskId: id,
             url: url,
@@ -260,7 +264,7 @@ class BackgroundAudioDownloads {
             metaData:
                 jsonEncode({'scope': scope, 'key': key, 'item': mediaItem}),
             requiresWiFi: requiresWifi,
-            priority: userInitiated ? 0 : 5,
+            priority: userInitiated ? manualPriority : 5,
             updates: bg.Updates.statusAndProgress,
           );
           activeTask = task;

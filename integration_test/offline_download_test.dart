@@ -30,10 +30,16 @@ void main() {
         slowStarted.complete();
         await release.future;
       }
-      request.response
-        ..contentLength = 5
-        ..add([1, 2, 3, 4, 5]);
       try {
+        request.response
+          ..contentLength = 5
+          ..add([1]);
+        if (Platform.isAndroid && requests <= 2) {
+          // Keep both transfers active past Android's 10s notification deadline.
+          await request.response.flush();
+          await Future<void>.delayed(const Duration(seconds: 12));
+        }
+        request.response.add([2, 3, 4, 5]);
         await request.response.close();
       } catch (_) {}
     });
@@ -53,6 +59,13 @@ void main() {
           .drain<void>())).timeout(const Duration(seconds: 60));
       expect(requests, 2);
       for (final item in tracks) {
+        if (Platform.isAndroid) {
+          // Keep manual downloads expedited without starting a UIDT job per song.
+          final key = cache.audioKeyForStreamUrl(item.streamUrl);
+          final record =
+              await bg.FileDownloader().database.recordForId(audioFileId(key));
+          expect(record?.task.priority, inInclusiveRange(1, 4));
+        }
         expect(await (await cache.getCachedAudio(item))!.readAsBytes(),
             [1, 2, 3, 4, 5]);
       }
