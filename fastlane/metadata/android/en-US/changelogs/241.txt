@@ -1,0 +1,3 @@
+What's new in 0.2.1
+
+* Fixed a crash that could happen when you saved an album for offline listening on Android.
